@@ -403,11 +403,8 @@ mark.pending-highlight {
 }
 
 .sidebar-back {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  align-self: flex-start;
-  margin: 8px 12px 4px;
+  display: block;
+  margin: 0 4px 4px;
   background: var(--ma-bg);
   border: none;
   padding: 2px 4px;
@@ -423,7 +420,7 @@ mark.pending-highlight {
 }
 
 .annotation-sidebar-float {
-  margin: 4px 8px 12px;
+  padding: 8px 8px 12px;
 }
 .annotation-sidebar-float .comment-thread {
   border: 1px solid var(--ma-border);

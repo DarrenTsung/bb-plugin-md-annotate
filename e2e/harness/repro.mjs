@@ -161,6 +161,38 @@ if ((await markCount()) > 0) {
 }
 await report("after click while selection open");
 
+// 10. Host-scrolled panel: the whole panel is taller than the window and the
+// window scrolls it (the column's top goes off-screen above). Clicking a
+// highlight must open the thread at the top of the *current view*.
+{
+  await page.locator(".md-doc h1").click(); // deactivate anything active
+  await page.waitForTimeout(200);
+  await page.evaluate(() => {
+    const root = document.getElementById("root");
+    root.style.height = "1800px";
+    document.body.style.overflow = "visible";
+    const style = document.createElement("style");
+    style.textContent = ".annotate-scroll { overflow: visible !important; }";
+    document.head.appendChild(style);
+  });
+  await page.evaluate(() => window.scrollTo(0, 350));
+  await page.waitForTimeout(200);
+  const mark = page.locator("mark.annotation-highlight").nth(1);
+  await mark.scrollIntoViewIfNeeded();
+  await mark.click();
+  await page.waitForTimeout(300);
+  const { offsetInView, scrollY } = await page.evaluate(() => ({
+    // Viewport-relative top of the card: 0 means the top of the current view.
+    offsetInView: document.querySelector(".annotation-sidebar-float")?.getBoundingClientRect().top ?? -999,
+    scrollY: window.scrollY,
+  }));
+  const ok = scrollY > 0 && offsetInView >= -4 && offsetInView < 80;
+  if (!ok) failed = true;
+  console.log(
+    `${ok ? "PASS" : "FAIL"} host-scrolled panel: card at view top (scrollY=${Math.round(scrollY)}, offsetInView=${Math.round(offsetInView)})`,
+  );
+}
+
 await page.screenshot({ path: fileURLToPath(new URL("./repro-final.png", import.meta.url)), fullPage: false });
 await browser.close();
 server.close();

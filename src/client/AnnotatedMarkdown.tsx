@@ -442,6 +442,9 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   const docRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
   const fileKeyRef = useRef<string | null>(null);
+  // Offset (px) pushing the focused-thread card down to the top of the
+  // *visible* part of the column.
+  const [floatTop, setFloatTop] = useState(0);
 
   const sourceMemo = useMemo(
     () => ({
@@ -538,10 +541,25 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     }
   }, [activeId, html, state, selection]);
 
-  // Entering focused mode: the thread starts at the top of the column,
-  // whatever the list was scrolled to before.
+  // Entering focused mode: the thread starts at the top of the *current
+  // view*. When the column itself scrolls, that's its top (reset the scroll);
+  // when a host container scrolls the whole panel (so the column's top is
+  // off-screen above), push the card down to the visible top instead.
   useLayoutEffect(() => {
-    if (activeId) sidebarRef.current?.scrollTo({ top: 0 });
+    if (!activeId) return;
+    const sidebar = sidebarRef.current;
+    if (!sidebar) return;
+    sidebar.scrollTo({ top: 0 });
+    const sidebarTop = sidebar.getBoundingClientRect().top;
+    let visibleTop = 0; // window viewport fallback
+    for (let a = sidebar.parentElement; a; a = a.parentElement) {
+      const s = getComputedStyle(a);
+      if (/(auto|scroll|overlay)/.test(s.overflowY) && a.scrollHeight > a.clientHeight) {
+        visibleTop = a.getBoundingClientRect().top;
+        break;
+      }
+    }
+    setFloatTop(Math.max(0, visibleTop - sidebarTop));
   }, [activeId]);
 
   // Clicking a highlight focuses its thread in the sidebar; clicking plain
@@ -785,14 +803,16 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
           if (active) {
             return (
               <div className="annotation-sidebar focused" ref={sidebarRef}>
-                <button
-                  type="button"
-                  className="sidebar-back"
-                  onClick={() => setActiveId(null)}
-                >
-                  ‹ All comments{all.length > 0 ? ` (${all.length})` : ""}
-                </button>
-                <div className="annotation-sidebar-float">{renderItem(active)}</div>
+                <div className="annotation-sidebar-float" style={{ marginTop: floatTop }}>
+                  <button
+                    type="button"
+                    className="sidebar-back"
+                    onClick={() => setActiveId(null)}
+                  >
+                    ‹ All comments{all.length > 0 ? ` (${all.length})` : ""}
+                  </button>
+                  {renderItem(active)}
+                </div>
               </div>
             );
           }
