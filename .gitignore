@@ -2,3 +2,5 @@ dist/
 node_modules/
 test-results/
 e2e/auth.json
+e2e/harness/dist/
+e2e/harness/repro-final.png

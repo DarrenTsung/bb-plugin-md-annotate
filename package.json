@@ -21,7 +21,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build": "bb plugin build ."
+    "build": "bb plugin build .",
+    "test:highlights": "vite build --config e2e/harness/vite.config.ts && node e2e/harness/repro.mjs"
   },
   "dependencies": {
     "@hugeicons/core-free-icons": "^4.1.3",

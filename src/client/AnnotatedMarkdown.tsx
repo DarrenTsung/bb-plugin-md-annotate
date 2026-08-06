@@ -368,7 +368,7 @@ function SidebarItem(props: {
             className={`thread-comment ${c.author === "agent" ? "claude-comment" : "user-comment"}`}
           >
             <div className="comment-header">
-              <span className="comment-author">{c.author === "agent" ? "Claude" : "You"}</span>
+              <span className="comment-author">{c.author === "agent" ? "Agent" : "You"}</span>
               {c.author === "user" && c.kind === "question" && (
                 <span
                   className="comment-kind-badge"
@@ -491,6 +491,13 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     () => (state?.rawMarkdown ? renderMarkdown(state.rawMarkdown) : ""),
     [state?.rawMarkdown],
   );
+  // Memoized so re-renders (activeId, busy, …) hand React the *same* object.
+  // React 19 diffs dangerouslySetInnerHTML by identity, and re-setting
+  // innerHTML destroys the highlight <mark>s injected by applyHighlights —
+  // which is exactly "click a highlight and every highlight disappears",
+  // since clicking sets activeId and the highlight effect has no reason to
+  // re-run.
+  const htmlProp = useMemo(() => ({ __html: html }), [html]);
 
   const { selection, clearSelection } = useTextSelection(scrollRef, state?.rawMarkdown ?? "");
 
@@ -709,7 +716,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
         <div className="annotate-scroll" ref={scrollRef}>
           <div className="annotate-doc-wrap" ref={docRef}>
             {state?.rawMarkdown ? (
-              <div className="md-doc" dangerouslySetInnerHTML={{ __html: html }} />
+              <div className="md-doc" dangerouslySetInnerHTML={htmlProp} />
             ) : error ? (
               <div className="annotate-error-block">
                 <p>Could not open this file for annotation.</p>
