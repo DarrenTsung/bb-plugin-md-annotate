@@ -442,8 +442,6 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   const docRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
   const fileKeyRef = useRef<string | null>(null);
-  // Top offset (px, within the sidebar) of the floating focused-thread card.
-  const [floatTop, setFloatTop] = useState(44);
 
   const sourceMemo = useMemo(
     () => ({
@@ -540,33 +538,11 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     }
   }, [activeId, html, state, selection]);
 
-  // Keep the focused thread card vertically aligned with its highlight
-  // (Google Docs style): recompute on doc scroll and window resize, clamped
-  // so the card stays reachable inside the sidebar.
+  // Entering focused mode: the thread starts at the top of the column,
+  // whatever the list was scrolled to before.
   useLayoutEffect(() => {
-    if (!activeId) return;
-    const update = () => {
-      const sidebar = sidebarRef.current;
-      if (!sidebar) return;
-      const mark = docRef.current?.querySelector(
-        `mark.annotation-highlight[data-annotation-id="${activeId}"]`,
-      );
-      if (!mark) {
-        setFloatTop(44);
-        return;
-      }
-      const raw = mark.getBoundingClientRect().top - sidebar.getBoundingClientRect().top;
-      setFloatTop(Math.max(44, Math.min(raw, sidebar.clientHeight - 120)));
-    };
-    update();
-    const scroll = scrollRef.current;
-    scroll?.addEventListener("scroll", update, { passive: true });
-    window.addEventListener("resize", update);
-    return () => {
-      scroll?.removeEventListener("scroll", update);
-      window.removeEventListener("resize", update);
-    };
-  }, [activeId, html, state, selection]);
+    if (activeId) sidebarRef.current?.scrollTo({ top: 0 });
+  }, [activeId]);
 
   // Clicking a highlight focuses its thread in the sidebar; clicking plain
   // markdown (not a highlight) unselects whatever thread is active.
@@ -816,9 +792,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
                 >
                   ‹ All comments{all.length > 0 ? ` (${all.length})` : ""}
                 </button>
-                <div className="annotation-sidebar-float" style={{ top: floatTop }}>
-                  {renderItem(active)}
-                </div>
+                <div className="annotation-sidebar-float">{renderItem(active)}</div>
               </div>
             );
           }

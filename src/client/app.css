@@ -396,19 +396,19 @@ mark.pending-highlight {
   flex-direction: column;
 }
 
-/* Focused mode: the column shows only the selected thread, floated level
-   with its highlight in the document. */
+/* Focused mode: the column shows only the selected thread, starting at the
+   top of the visible column. */
 .annotation-sidebar.focused {
-  position: relative;
-  overflow: hidden;
+  overflow-y: auto;
 }
 
 .sidebar-back {
-  position: absolute;
-  top: 8px;
-  left: 12px;
+  position: sticky;
+  top: 0;
   z-index: 1;
-  background: none;
+  align-self: flex-start;
+  margin: 8px 12px 4px;
+  background: var(--ma-bg);
   border: none;
   padding: 2px 4px;
   border-radius: 4px;
@@ -423,9 +423,7 @@ mark.pending-highlight {
 }
 
 .annotation-sidebar-float {
-  position: absolute;
-  left: 8px;
-  right: 8px;
+  margin: 4px 8px 12px;
 }
 .annotation-sidebar-float .comment-thread {
   border: 1px solid var(--ma-border);

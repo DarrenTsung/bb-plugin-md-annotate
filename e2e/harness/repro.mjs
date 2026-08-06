@@ -46,8 +46,8 @@ await marks.first().click();
 await report("after click on mark");
 console.log("active sidebar threads:", await page.locator(".comment-thread.active").count());
 
-// Helper: assert focused mode — column shows ONLY the clicked thread, level
-// with its highlight.
+// Helper: assert focused mode — column shows ONLY the clicked thread,
+// starting at the top of the visible column.
 async function checkFocused(label, markLocator) {
   const clickedId = await markLocator.getAttribute("data-annotation-id");
   const focused = await page.locator(".annotation-sidebar.focused").count();
@@ -59,33 +59,18 @@ async function checkFocused(label, markLocator) {
   const markActive = await page
     .locator(`mark.annotation-highlight.active[data-annotation-id="${clickedId}"]`)
     .count();
-  const markTop = (await markLocator.boundingBox())?.y ?? -1;
+  const sidebarTop = (await page.locator(".annotation-sidebar").boundingBox())?.y ?? -999;
   const cardTop = (await page.locator(".annotation-sidebar-float").boundingBox())?.y ?? -999;
-  const aligned = Math.abs(cardTop - markTop) < 48;
-  const ok = focused === 1 && threads === 1 && threadId === clickedId && markActive === 1 && aligned;
+  const atTop = cardTop - sidebarTop >= 0 && cardTop - sidebarTop < 60;
+  const ok = focused === 1 && threads === 1 && threadId === clickedId && markActive === 1 && atTop;
   if (!ok) failed = true;
   console.log(
-    `${ok ? "PASS" : "FAIL"} ${label}: focused=${focused} threads=${threads} match=${threadId === clickedId} markActive=${markActive} cardTop=${Math.round(cardTop)} markTop=${Math.round(markTop)}`,
+    `${ok ? "PASS" : "FAIL"} ${label}: focused=${focused} threads=${threads} match=${threadId === clickedId} markActive=${markActive} cardOffset=${Math.round(cardTop - sidebarTop)}`,
   );
 }
 
 // 1b. Focused mode for an open highlight.
 await checkFocused("focused column on open mark", marks.first());
-
-// 1b'. The card tracks the highlight when the document scrolls.
-{
-  const before = (await page.locator(".annotation-sidebar-float").boundingBox())?.y ?? -999;
-  await page.locator(".annotate-scroll").evaluate((el) => (el.scrollTop += 120));
-  await page.waitForTimeout(200);
-  const after = (await page.locator(".annotation-sidebar-float").boundingBox())?.y ?? -999;
-  const moved = Math.abs(before - after - 120) < 60; // clamped near top is fine
-  const markTop = (await marks.first().boundingBox())?.y ?? -1;
-  const aligned = Math.abs(after - markTop) < 60;
-  const ok = aligned || moved;
-  if (!ok) failed = true;
-  console.log(`${ok ? "PASS" : "FAIL"} card tracks scroll: ${Math.round(before)} -> ${Math.round(after)}`);
-  await page.locator(".annotate-scroll").evaluate((el) => (el.scrollTop = 0));
-}
 
 // 1b''. Back button returns to the full list.
 {
