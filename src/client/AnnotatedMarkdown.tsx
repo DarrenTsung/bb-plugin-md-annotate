@@ -1,0 +1,790 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { useBbContext, useRealtime, useRpc } from "@bb/plugin-sdk/app";
+import type { PluginFileOpenerProps } from "@bb/plugin-sdk/app";
+import type { rpcContract } from "../../server";
+import type { Annotation, AnnotateSource, CommentKind, FileState } from "../types";
+import { renderMarkdown } from "./markdown.js";
+import { applyHighlights, flashHighlight } from "./highlight.js";
+import { useTextSelection } from "./useTextSelection.js";
+
+type Rpc = ReturnType<typeof useRpc<typeof rpcContract>>;
+
+const POLL_MS = 15_000;
+
+function sourceKey(source: AnnotateSource): string {
+  return JSON.stringify(source);
+}
+
+// ---------------------------------------------------------------------------
+// Selection popover
+// ---------------------------------------------------------------------------
+
+function SelectionPopover(props: {
+  /** Selection rect in doc coordinates (relative to the scroll content). */
+  selectionTop: number;
+  selectionBottom: number;
+  selectionLeft: number;
+  selectedText: string;
+  scrollRef: React.RefObject<HTMLElement | null>;
+  onSubmit: (text: string, kind: CommentKind) => Promise<boolean>;
+  onCancel: () => void;
+  busy: boolean;
+}) {
+  const { selectionTop, selectionBottom, selectionLeft, selectedText, scrollRef, onSubmit, onCancel, busy } = props;
+  const [text, setText] = useState("");
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; below: boolean } | null>(null);
+
+  // Place the popover BELOW the selected text so it never covers what the
+  // user is commenting on. Flip above when there is no room below, and clamp
+  // horizontally to the visible scroll area.
+  useLayoutEffect(() => {
+    const el = popoverRef.current;
+    const scroll = scrollRef.current;
+    if (!el || !scroll) return;
+    const GAP = 10;
+    const h = el.offsetHeight;
+    const w = el.offsetWidth;
+    const visibleTop = scroll.scrollTop;
+    const visibleBottom = scroll.scrollTop + scroll.clientHeight;
+    const visibleLeft = scroll.scrollLeft;
+    const visibleRight = scroll.scrollLeft + scroll.clientWidth;
+
+    let top = selectionBottom + GAP;
+    let below = true;
+    if (top + h > visibleBottom && selectionTop - h - GAP >= visibleTop) {
+      top = selectionTop - h - GAP;
+      below = false;
+    }
+    top = Math.max(visibleTop + 4, top);
+    const left = Math.min(
+      Math.max(selectionLeft, visibleLeft + 8),
+      Math.max(visibleLeft + 8, visibleRight - w - 8),
+    );
+    setPos({ top, left, below });
+  }, [selectionTop, selectionBottom, selectionLeft, scrollRef]);
+
+  return (
+    <div
+      ref={popoverRef}
+      className={`annotation-popover${pos ? (pos.below ? " caret-down" : " caret-up") : ""}`}
+      style={pos ? { top: pos.top, left: Math.max(0, pos.left) } : { top: 0, left: 0, visibility: "hidden" }}
+    >
+      <div className="annotation-popover-title">Comment on selection</div>
+      <div className="annotation-popover-selected" title={selectedText}>
+        “{selectedText.length > 50 ? selectedText.slice(0, 47) + "..." : selectedText}”
+      </div>
+      <textarea
+        autoFocus
+        className="annotation-textarea"
+        placeholder="Add a comment…"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onCancel();
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && text.trim()) {
+            void onSubmit(text, "comment");
+          }
+        }}
+      />
+      <div className="annotation-popover-actions">
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onCancel}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          disabled={busy || !text.trim()}
+          title="Ask the agent to clarify without modifying the document"
+          onClick={() => void onSubmit(text, "question")}
+        >
+          Question
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          disabled={busy || !text.trim()}
+          onClick={() => void onSubmit(text, "comment")}
+        >
+          {busy ? "Sending…" : "Comment"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Comment thread / sidebar item
+// ---------------------------------------------------------------------------
+
+function formatTime(iso: string): string {
+  const d = new Date(iso);
+  const diff = Date.now() - d.getTime();
+  if (diff < 60_000) return "just now";
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function pendingNeedsReply(a: Annotation): boolean {
+  if (a.status !== "open" || a.working) return false;
+  const last = a.comments[a.comments.length - 1];
+  return last?.author === "user";
+}
+
+/** Timestamp of the most recent activity on a thread (last comment, else updatedAt). */
+function lastActivityOf(a: Annotation): number {
+  const last = a.comments[a.comments.length - 1];
+  return new Date(last?.createdAt ?? a.updatedAt ?? a.createdAt).getTime();
+}
+
+/**
+ * Lightweight inline markdown renderer for comment text (ported from the
+ * original md-annotate ThreadComments): fenced code blocks, inline code,
+ * bold, italic, line breaks. HTML is escaped first.
+ */
+export function renderCommentMarkdown(text: string): string {
+  const esc = (s: string) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+  const blocks: string[] = [];
+  const withPlaceholders = text.replace(/```(\w*)\n([\s\S]*?)```/g, (_m, _lang, code) => {
+    blocks.push(`<pre><code>${esc(code.replace(/\n$/, ""))}</code></pre>`);
+    return `\x00BLOCK${blocks.length - 1}\x00`;
+  });
+
+  return withPlaceholders
+    .split(/(\x00BLOCK\d+\x00)/)
+    .map((part) => {
+      const blockMatch = part.match(/^\x00BLOCK(\d+)\x00$/);
+      if (blockMatch) return blocks[parseInt(blockMatch[1], 10)];
+      return esc(part)
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+        .replace(/\*(.+?)\*/g, "<em>$1</em>")
+        .replace(/\n/g, "<br>");
+    })
+    .join("");
+}
+
+const CheckIcon = (props: { size?: number; className?: string }) => (
+  <svg
+    className={props.className}
+    width={props.size ?? 16}
+    height={props.size ?? 16}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M3.5 8.5L6.5 11.5L12.5 4.5" />
+  </svg>
+);
+
+function ReplyForm(props: {
+  onSubmit: (text: string, kind: CommentKind) => void;
+  busy: boolean;
+  autoFocus?: boolean;
+}) {
+  const { onSubmit, busy, autoFocus } = props;
+  const [text, setText] = useState("");
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!autoFocus) return;
+    // Don't steal focus from another textarea/input the user is typing in.
+    const active = document.activeElement;
+    if (active && (active.tagName === "TEXTAREA" || active.tagName === "INPUT")) return;
+    textareaRef.current?.focus();
+  }, [autoFocus]);
+
+  const submit = (kind: CommentKind) => {
+    if (!text.trim() || busy) return;
+    onSubmit(text.trim(), kind);
+    setText("");
+  };
+
+  return (
+    <form
+      className="comment-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        submit("comment");
+      }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <textarea
+        ref={textareaRef}
+        className="comment-textarea"
+        placeholder="Reply..."
+        value={text}
+        rows={2}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            submit("comment");
+          }
+        }}
+      />
+      <div className="comment-form-actions">
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          disabled={busy || !text.trim()}
+          onClick={() => submit("question")}
+          title="Ask the agent to clarify without modifying the document"
+        >
+          Question
+        </button>
+        <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !text.trim()}>
+          Comment
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function SidebarItem(props: {
+  annotation: Annotation;
+  active: boolean;
+  onActivate: () => void;
+  onDeactivate: () => void;
+  onQuoteClick: () => void;
+  onResolveToggle: (a: Annotation, resolved: boolean) => void;
+  onDelete: (a: Annotation) => void;
+  onReply: (a: Annotation, text: string, kind: CommentKind) => Promise<boolean>;
+  busy: boolean;
+}) {
+  const {
+    annotation: a,
+    active,
+    onActivate,
+    onDeactivate,
+    onQuoteClick,
+    onResolveToggle,
+    onDelete,
+    onReply,
+    busy,
+  } = props;
+
+  const isResolved = a.status === "resolved";
+  const pending = pendingNeedsReply(a);
+
+  // Resolved threads collapse to a one-line summary unless active.
+  if (isResolved && !active) {
+    const quote = a.selectedText.length > 40 ? a.selectedText.slice(0, 37) + "..." : a.selectedText;
+    const firstUserComment = a.comments.find((c) => c.author === "user");
+    const firstMessage = firstUserComment?.text ?? "";
+    const truncatedMessage =
+      firstMessage.length > 80 ? firstMessage.slice(0, 77) + "..." : firstMessage;
+    const lastComment = a.comments[a.comments.length - 1];
+    const updatedAt = lastComment?.createdAt ?? a.comments[0]?.createdAt;
+    return (
+      <div
+        className="comment-thread resolved collapsed"
+        data-annotation-id={a.id}
+        tabIndex={0}
+        onClick={onActivate}
+      >
+        <div className="collapsed-top">
+          <CheckIcon className="collapsed-check" size={14} />
+          <span className="collapsed-quote" title={a.selectedText}>
+            {quote}
+          </span>
+          <span className="collapsed-meta">
+            {a.comments.length} {a.comments.length === 1 ? "msg" : "msgs"}
+            {updatedAt && <> · {formatTime(updatedAt)}</>}
+          </span>
+        </div>
+        {truncatedMessage && <div className="collapsed-message">{truncatedMessage}</div>}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`comment-thread ${active ? "active" : ""} ${isResolved ? "resolved" : ""} ${a.stale ? "stale" : ""} ${a.working ? "working" : ""}`}
+      data-annotation-id={a.id}
+      tabIndex={0}
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("button, textarea, a")) return;
+        if (active) onDeactivate();
+        else onActivate();
+      }}
+    >
+      <div className="thread-icons">
+        {isResolved && (
+          <button
+            type="button"
+            className="thread-icon-btn thread-collapse"
+            title="Collapse"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDeactivate();
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M4 6.5L8 10.5L12 6.5" />
+            </svg>
+          </button>
+        )}
+        <button
+          type="button"
+          className={`thread-icon-btn ${isResolved ? "thread-unresolve" : "thread-resolve"}`}
+          title={isResolved ? "Reopen" : "Resolve"}
+          disabled={busy}
+          onClick={(e) => {
+            e.stopPropagation();
+            onResolveToggle(a, !isResolved);
+          }}
+        >
+          <CheckIcon size={16} />
+        </button>
+        <button
+          type="button"
+          className="thread-icon-btn thread-delete"
+          title="Delete"
+          disabled={busy}
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete(a);
+          }}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+            <path d="M11 1.5v1h3.5a.5.5 0 0 1 0 1h-.538l-.853 10.66A2 2 0 0 1 11.115 16h-6.23a2 2 0 0 1-1.994-1.84L2.038 3.5H1.5a.5.5 0 0 1 0-1H5v-1A1.5 1.5 0 0 1 6.5 0h3A1.5 1.5 0 0 1 11 1.5m-5 0v1h4v-1a.5.5 0 0 0-.5-.5h-3a.5.5 0 0 0-.5.5M4.5 5.029l.5 8.5a.5.5 0 1 0 .998-.06l-.5-8.5a.5.5 0 1 0-.998.06m6.53-.528a.5.5 0 0 0-.528.47l-.5 8.5a.5.5 0 0 0 .998.058l.5-8.5a.5.5 0 0 0-.47-.528M8 4.5a.5.5 0 0 0-.5.5v8.5a.5.5 0 0 0 1 0V5a.5.5 0 0 0-.5-.5" />
+          </svg>
+        </button>
+      </div>
+
+      <div className="thread-comments">
+        {a.comments.map((c, index) => (
+          <div
+            key={c.id}
+            className={`thread-comment ${c.author === "agent" ? "claude-comment" : "user-comment"}`}
+          >
+            <div className="comment-header">
+              <span className="comment-author">{c.author === "agent" ? "Claude" : "You"}</span>
+              {c.author === "user" && c.kind === "question" && (
+                <span
+                  className="comment-kind-badge"
+                  title="Question — the agent will reply without editing the document"
+                >
+                  Question
+                </span>
+              )}
+              <span className="comment-time">{formatTime(c.createdAt)}</span>
+              {index === 0 && a.working && (
+                <span className="working-dot" title="The agent is working on this" />
+              )}
+              {index === 0 && !a.working && pending && (
+                <span className="pending-dot" title="Waiting for the agent" />
+              )}
+            </div>
+            {index === 0 && (
+              <blockquote
+                className="comment-quote"
+                title="Scroll to highlight"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onQuoteClick();
+                }}
+              >
+                {a.selectedText.length > 60 ? a.selectedText.slice(0, 57) + "..." : a.selectedText}
+              </blockquote>
+            )}
+            <div
+              className="comment-text"
+              dangerouslySetInnerHTML={{ __html: renderCommentMarkdown(c.text) }}
+            />
+          </div>
+        ))}
+        {a.working && (
+          <div className="thread-comment claude-comment typing-indicator" aria-label="Agent is typing">
+            <div className="typing-dots">
+              <span />
+              <span />
+              <span />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {active && (
+        <div className="thread-actions">
+          <ReplyForm
+            busy={busy}
+            onSubmit={(text, kind) => void onReply(a, text, kind)}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Main fileOpener component
+// ---------------------------------------------------------------------------
+
+export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
+  const rpc = useRpc<typeof rpcContract>();
+  const ctx = useBbContext();
+  const [state, setState] = useState<FileState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const docRef = useRef<HTMLDivElement>(null);
+  const fileKeyRef = useRef<string | null>(null);
+
+  const sourceMemo = useMemo(
+    () => ({
+      kind: source.kind,
+      threadId: ctx.threadId ?? source.threadId,
+      environmentId: source.environmentId,
+      projectId: source.projectId ?? ctx.projectId,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sourceKey(source), ctx.threadId, ctx.projectId],
+  );
+
+  const load = useCallback(async () => {
+    const res = await rpc.call("loadFile", { path, source: sourceMemo });
+    if (!res.ok) {
+      setError(res.error ?? "Failed to load file");
+      return;
+    }
+    setError(null);
+    fileKeyRef.current = res.fileKey ?? null;
+    setState(res);
+  }, [rpc, path, sourceMemo]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Live updates: annotation changes broadcast by the server, plus polling
+  // for external edits (the agent editing the doc while reviewing).
+  useRealtime("annotations", (payload) => {
+    const p = payload as { fileKey?: string };
+    if (p?.fileKey && p.fileKey === fileKeyRef.current) void load();
+  });
+
+  useEffect(() => {
+    const onFocus = () => void load();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, POLL_MS);
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [load]);
+
+  const html = useMemo(
+    () => (state?.rawMarkdown ? renderMarkdown(state.rawMarkdown) : ""),
+    [state?.rawMarkdown],
+  );
+
+  const { selection, clearSelection } = useTextSelection(scrollRef, state?.rawMarkdown ?? "");
+
+  // Apply highlight marks (annotations + the in-progress selection) after
+  // each render of the doc. One effect for both: applying them separately
+  // let the pending mark and the annotation marks re-wrap each other's text
+  // nodes when a reload landed mid-compose, which made existing highlights
+  // vanish.
+  useEffect(() => {
+    const el = docRef.current;
+    if (!el || !state) return;
+    return applyHighlights(
+      el,
+      state.annotations ?? [],
+      state.rawMarkdown,
+      selection
+        ? {
+            startOffset: selection.offset.startOffset,
+            endOffset: selection.offset.endOffset,
+            selectedText: selection.offset.selectedText,
+          }
+        : null,
+    );
+  }, [html, state, selection]);
+
+  // Clicking a highlight focuses its thread in the sidebar; clicking plain
+  // markdown (not a highlight) unselects whatever thread is active.
+  useEffect(() => {
+    const el = docRef.current;
+    if (!el) return;
+    const onClick = (e: MouseEvent) => {
+      const target = (e.target as HTMLElement).closest?.(
+        "mark.annotation-highlight[data-annotation-id]",
+      );
+      if (target) {
+        const id = target.getAttribute("data-annotation-id");
+        if (!id) return;
+        setActiveId(id);
+        document
+          .querySelector(`[data-thread-id="${id}"]`)
+          ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      } else {
+        setActiveId(null);
+      }
+    };
+    el.addEventListener("click", onClick);
+    return () => el.removeEventListener("click", onClick);
+  }, [html]);
+  const createAnnotation = useCallback(
+    async (text: string, kind: CommentKind) => {
+      if (!selection) return false;
+      setBusy(true);
+      try {
+        const res = await rpc.call("createAnnotation", {
+          path,
+          source: sourceMemo,
+          selectedText: selection.offset.selectedText,
+          startOffset: selection.offset.startOffset,
+          endOffset: selection.offset.endOffset,
+          contextBefore: selection.offset.contextBefore,
+          contextAfter: selection.offset.contextAfter,
+          commentText: text,
+          kind,
+        });
+        if (!res.ok) {
+          toast.error(res.error ?? "Failed to create annotation");
+          return false;
+        }
+        clearSelection();
+        setActiveId(res.annotation!.id);
+        await load();
+        return true;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [rpc, path, sourceMemo, selection, clearSelection, load],
+  );
+
+  const addComment = useCallback(
+    async (a: Annotation, text: string, kind: CommentKind) => {
+      setBusy(true);
+      try {
+        const res = await rpc.call("addComment", {
+          path,
+          source: sourceMemo,
+          annotationId: a.id,
+          text,
+          kind,
+        });
+        if (!res.ok) toast.error(res.error ?? "Failed to add comment");
+        await load();
+        return res.ok;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [rpc, path, sourceMemo, load],
+  );
+
+  const resolveToggle = useCallback(
+    async (a: Annotation, resolved: boolean) => {
+      setBusy(true);
+      try {
+        const res = await rpc.call("updateAnnotation", {
+          path,
+          source: sourceMemo,
+          annotationId: a.id,
+          status: resolved ? "resolved" : "open",
+        });
+        if (!res.ok) toast.error(res.error ?? "Failed to update annotation");
+        await load();
+      } finally {
+        setBusy(false);
+      }
+    },
+    [rpc, path, sourceMemo, load],
+  );
+
+  const deleteAnnotation = useCallback(
+    async (a: Annotation) => {
+      if (!window.confirm("Delete this annotation thread?")) return;
+      setBusy(true);
+      try {
+        const res = await rpc.call("deleteAnnotation", {
+          path,
+          source: sourceMemo,
+          annotationId: a.id,
+        });
+        if (!res.ok) toast.error(res.error ?? "Failed to delete annotation");
+        if (activeId === a.id) setActiveId(null);
+        await load();
+      } finally {
+        setBusy(false);
+      }
+    },
+    [rpc, path, sourceMemo, load, activeId],
+  );
+
+  const linkThread = useCallback(
+    async (threadId: string | null) => {
+      setBusy(true);
+      try {
+        // The picker is a single target: link the new one, unlink the old.
+        const current = state?.links?.[0]?.threadId;
+        if (current && current !== threadId) {
+          await rpc.call("unlinkThread", { path, source: sourceMemo, threadId: current });
+        }
+        if (threadId) {
+          const res = await rpc.call("linkThread", { path, source: sourceMemo, threadId });
+          if (!res.ok) toast.error(res.error ?? "Failed to link thread");
+        }
+        await load();
+      } finally {
+        setBusy(false);
+      }
+    },
+    [rpc, path, sourceMemo, state?.links, load],
+  );
+
+  const pendingCount = useMemo(
+    () => state?.annotations?.filter(pendingNeedsReply).length ?? 0,
+    [state?.annotations],
+  );
+
+  const selectionPos = useMemo(() => {
+    if (!selection || !scrollRef.current || !docRef.current) return null;
+    const docRect = docRef.current.getBoundingClientRect();
+    return {
+      top: selection.rect.top - docRect.top,
+      bottom: selection.rect.bottom - docRect.top,
+      left: selection.rect.left - docRect.left,
+    };
+  }, [selection]);
+
+  return (
+    <div className="annotate-root">
+      <div className="annotate-header">
+        <div className="annotate-file">
+          <span className="annotate-filename" title={state?.absolutePath}>
+            {state?.displayPath ?? path}
+          </span>
+          {error ? (
+            <span className="annotate-error">{error}</span>
+          ) : (
+            <span className="annotate-pending">
+              {pendingCount > 0 ? `${pendingCount} pending` : "no pending"}
+            </span>
+          )}
+        </div>
+
+        <div className="annotate-header-actions">
+          <label className="annotate-thread-label">
+            Send to:
+            <select
+              className="annotate-thread-select"
+              value={state?.links?.[0]?.threadId ?? ""}
+              disabled={busy}
+              onChange={(e) => void linkThread(e.target.value || null)}
+            >
+              <option value="">— not linked —</option>
+              {state?.threadOptions?.map((t) => (
+                <option key={t.threadId} value={t.threadId}>
+                  {t.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className="annotation-btn" onClick={() => void load()} title="Reload">
+            ⟳
+          </button>
+        </div>
+      </div>
+
+      <div className="annotate-body">
+        <div className="annotate-scroll" ref={scrollRef}>
+          <div className="annotate-doc-wrap" ref={docRef}>
+            {state?.rawMarkdown ? (
+              <div className="md-doc" dangerouslySetInnerHTML={{ __html: html }} />
+            ) : error ? (
+              <div className="annotate-error-block">
+                <p>Could not open this file for annotation.</p>
+                <p className="annotate-error">{error}</p>
+              </div>
+            ) : (
+              <div className="annotate-loading">Loading…</div>
+            )}
+            {selection && selectionPos && (
+              <SelectionPopover
+                selectionTop={selectionPos.top}
+                selectionBottom={selectionPos.bottom}
+                selectionLeft={selectionPos.left}
+                selectedText={selection.offset.selectedText}
+                scrollRef={scrollRef}
+                onSubmit={createAnnotation}
+                onCancel={clearSelection}
+                busy={busy}
+              />
+            )}
+          </div>
+        </div>
+
+        <div className="annotation-sidebar">
+          <div className="annotation-sidebar-title">
+            Comments
+            {(state?.annotations?.length ?? 0) > 0 && (
+              <span className="comment-count">{state!.annotations!.length}</span>
+            )}
+          </div>
+          {(state?.annotations?.length ?? 0) === 0 && !error && (
+            <div className="annotation-empty">
+              Select text in the document to comment on it. The comment is
+              queued to the linked thread and the agent answers it in place.
+            </div>
+          )}
+          {(() => {
+            const all = state?.annotations ?? [];
+            // Open threads in document order; resolved below, newest first.
+            const open = all
+              .filter((a) => a.status === "open")
+              .sort((a, b) => a.startOffset - b.startOffset);
+            const resolved = all
+              .filter((a) => a.status === "resolved")
+              .sort((a, b) => lastActivityOf(b) - lastActivityOf(a));
+            const renderItem = (a: Annotation) => (
+              <div key={a.id} data-thread-id={a.id}>
+                <SidebarItem
+                  annotation={a}
+                  active={a.id === activeId}
+                  onActivate={() => {
+                    setActiveId(a.id);
+                    flashHighlight(a.id);
+                  }}
+                  onDeactivate={() => setActiveId(null)}
+                  onQuoteClick={() => flashHighlight(a.id)}
+                  onResolveToggle={resolveToggle}
+                  onDelete={deleteAnnotation}
+                  onReply={addComment}
+                  busy={busy}
+                />
+              </div>
+            );
+            return (
+              <>
+                {open.map(renderItem)}
+                {resolved.length > 0 && (
+                  <div className="sidebar-divider">Resolved</div>
+                )}
+                {resolved.map(renderItem)}
+              </>
+            );
+          })()}
+        </div>
+      </div>
+    </div>
+  );
+}
