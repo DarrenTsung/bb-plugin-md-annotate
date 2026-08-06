@@ -523,6 +523,20 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     );
   }, [html, state, selection]);
 
+  // Reflect the active thread on its highlight marks (clicking a highlight
+  // recolors it, so resolved gray and open amber both visibly change). Runs
+  // after the applyHighlights effect above, so freshly created marks get the
+  // class too.
+  useEffect(() => {
+    const el = docRef.current;
+    if (!el) return;
+    for (const m of Array.from(
+      el.querySelectorAll("mark.annotation-highlight[data-annotation-id]"),
+    )) {
+      m.classList.toggle("active", m.getAttribute("data-annotation-id") === activeId);
+    }
+  }, [activeId, html, state, selection]);
+
   // Clicking a highlight focuses its thread in the sidebar; clicking plain
   // markdown (not a highlight) unselects whatever thread is active.
   useEffect(() => {
@@ -536,9 +550,13 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
         const id = target.getAttribute("data-annotation-id");
         if (!id) return;
         setActiveId(id);
-        document
-          .querySelector(`[data-thread-id="${id}"]`)
-          ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        // After the re-render the thread is pinned to the top of the sidebar;
+        // scroll once it has moved there.
+        requestAnimationFrame(() => {
+          document
+            .querySelector(`[data-thread-id="${id}"]`)
+            ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        });
       } else {
         setActiveId(null);
       }
@@ -755,12 +773,15 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
           )}
           {(() => {
             const all = state?.annotations ?? [];
-            // Open threads in document order; resolved below, newest first.
+            // The selected thread is pinned to the top (wherever it came
+            // from); then open threads in document order; resolved below,
+            // newest first.
+            const active = all.find((a) => a.id === activeId) ?? null;
             const open = all
-              .filter((a) => a.status === "open")
+              .filter((a) => a.status === "open" && a.id !== activeId)
               .sort((a, b) => a.startOffset - b.startOffset);
             const resolved = all
-              .filter((a) => a.status === "resolved")
+              .filter((a) => a.status === "resolved" && a.id !== activeId)
               .sort((a, b) => lastActivityOf(b) - lastActivityOf(a));
             const renderItem = (a: Annotation) => (
               <div key={a.id} data-thread-id={a.id}>
@@ -782,6 +803,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
             );
             return (
               <>
+                {active && renderItem(active)}
                 {open.map(renderItem)}
                 {resolved.length > 0 && (
                   <div className="sidebar-divider">Resolved</div>

@@ -46,6 +46,46 @@ await marks.first().click();
 await report("after click on mark");
 console.log("active sidebar threads:", await page.locator(".comment-thread.active").count());
 
+// 1b. The clicked highlight recolors (active class) and its thread is pinned
+// to the top of the sidebar.
+{
+  const activeMarks = await page.locator("mark.annotation-highlight.active").count();
+  const clickedId = await marks.first().getAttribute("data-annotation-id");
+  const topThreadId = await page
+    .locator(".annotation-sidebar [data-thread-id]")
+    .first()
+    .getAttribute("data-thread-id");
+  const ok = activeMarks > 0 && topThreadId === clickedId;
+  if (!ok) failed = true;
+  console.log(`${ok ? "PASS" : "FAIL"} active mark recolored + thread pinned to top`);
+}
+
+// 1c. Same for a RESOLVED highlight: it turns blue (active) and its thread
+// jumps out of the Resolved section to the top.
+{
+  const resolvedMark = page.locator("mark.annotation-highlight.resolved").first();
+  await resolvedMark.click();
+  await page.waitForTimeout(300);
+  const resolvedId = await resolvedMark.getAttribute("data-annotation-id");
+  const isActive = await page
+    .locator(`mark.annotation-highlight.resolved.active[data-annotation-id="${resolvedId}"]`)
+    .count();
+  const topThreadId = await page
+    .locator(".annotation-sidebar [data-thread-id]")
+    .first()
+    .getAttribute("data-thread-id");
+  const bg = await resolvedMark.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const expanded = await page.locator(".comment-thread.active.resolved:not(.collapsed)").count();
+  const ok = isActive === 1 && topThreadId === resolvedId && expanded === 1;
+  if (!ok) failed = true;
+  console.log(
+    `${ok ? "PASS" : "FAIL"} resolved mark active (bg ${bg}) + thread pinned & expanded`,
+  );
+  // Deactivate again for the following scenarios.
+  await page.locator(".md-doc h1").click();
+  await page.waitForTimeout(200);
+}
+
 // 2. Click the same mark again (toggles activeId off and on).
 if ((await markCount()) > 0) {
   await marks.first().click();

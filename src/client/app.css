@@ -193,6 +193,17 @@ mark.annotation-highlight.resolved {
   background: color-mix(in oklab, var(--muted-foreground) 14%, transparent);
   box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--muted-foreground) 40%, transparent);
 }
+/* The selected thread's highlight: brighter amber with the primary-blue
+   underline; a resolved one shifts from gray to blue so the click visibly
+   lands. */
+mark.annotation-highlight.active {
+  background: color-mix(in oklab, #fbbf24 45%, transparent);
+  box-shadow: inset 0 -2px 0 var(--ma-primary);
+}
+mark.annotation-highlight.resolved.active {
+  background: color-mix(in oklab, #0550ae 20%, transparent);
+  box-shadow: inset 0 -2px 0 var(--ma-primary);
+}
 mark.annotation-highlight.stale {
   opacity: 0.45;
   text-decoration: line-through;
