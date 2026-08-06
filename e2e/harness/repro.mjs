@@ -46,41 +46,69 @@ await marks.first().click();
 await report("after click on mark");
 console.log("active sidebar threads:", await page.locator(".comment-thread.active").count());
 
-// 1b. The clicked highlight recolors (active class) and its thread is pinned
-// to the top of the sidebar.
-{
-  const activeMarks = await page.locator("mark.annotation-highlight.active").count();
-  const clickedId = await marks.first().getAttribute("data-annotation-id");
-  const topThreadId = await page
+// Helper: assert focused mode — column shows ONLY the clicked thread, level
+// with its highlight.
+async function checkFocused(label, markLocator) {
+  const clickedId = await markLocator.getAttribute("data-annotation-id");
+  const focused = await page.locator(".annotation-sidebar.focused").count();
+  const threads = await page.locator(".annotation-sidebar .comment-thread").count();
+  const threadId = await page
     .locator(".annotation-sidebar [data-thread-id]")
     .first()
     .getAttribute("data-thread-id");
-  const ok = activeMarks > 0 && topThreadId === clickedId;
+  const markActive = await page
+    .locator(`mark.annotation-highlight.active[data-annotation-id="${clickedId}"]`)
+    .count();
+  const markTop = (await markLocator.boundingBox())?.y ?? -1;
+  const cardTop = (await page.locator(".annotation-sidebar-float").boundingBox())?.y ?? -999;
+  const aligned = Math.abs(cardTop - markTop) < 48;
+  const ok = focused === 1 && threads === 1 && threadId === clickedId && markActive === 1 && aligned;
   if (!ok) failed = true;
-  console.log(`${ok ? "PASS" : "FAIL"} active mark recolored + thread pinned to top`);
+  console.log(
+    `${ok ? "PASS" : "FAIL"} ${label}: focused=${focused} threads=${threads} match=${threadId === clickedId} markActive=${markActive} cardTop=${Math.round(cardTop)} markTop=${Math.round(markTop)}`,
+  );
 }
 
-// 1c. Same for a RESOLVED highlight: it turns blue (active) and its thread
-// jumps out of the Resolved section to the top.
+// 1b. Focused mode for an open highlight.
+await checkFocused("focused column on open mark", marks.first());
+
+// 1b'. The card tracks the highlight when the document scrolls.
+{
+  const before = (await page.locator(".annotation-sidebar-float").boundingBox())?.y ?? -999;
+  await page.locator(".annotate-scroll").evaluate((el) => (el.scrollTop += 120));
+  await page.waitForTimeout(200);
+  const after = (await page.locator(".annotation-sidebar-float").boundingBox())?.y ?? -999;
+  const moved = Math.abs(before - after - 120) < 60; // clamped near top is fine
+  const markTop = (await marks.first().boundingBox())?.y ?? -1;
+  const aligned = Math.abs(after - markTop) < 60;
+  const ok = aligned || moved;
+  if (!ok) failed = true;
+  console.log(`${ok ? "PASS" : "FAIL"} card tracks scroll: ${Math.round(before)} -> ${Math.round(after)}`);
+  await page.locator(".annotate-scroll").evaluate((el) => (el.scrollTop = 0));
+}
+
+// 1b''. Back button returns to the full list.
+{
+  await page.locator(".sidebar-back").click();
+  await page.waitForTimeout(200);
+  const threads = await page.locator(".annotation-sidebar .comment-thread").count();
+  const ok = threads === 3 && (await page.locator(".annotation-sidebar.focused").count()) === 0;
+  if (!ok) failed = true;
+  console.log(`${ok ? "PASS" : "FAIL"} back to list shows all threads (${threads})`);
+}
+
+// 1c. Focused mode for a RESOLVED highlight: turns blue + expands.
 {
   const resolvedMark = page.locator("mark.annotation-highlight.resolved").first();
   await resolvedMark.click();
   await page.waitForTimeout(300);
-  const resolvedId = await resolvedMark.getAttribute("data-annotation-id");
-  const isActive = await page
-    .locator(`mark.annotation-highlight.resolved.active[data-annotation-id="${resolvedId}"]`)
+  await checkFocused("focused column on resolved mark", resolvedMark);
+  const expanded = await page
+    .locator(".annotation-sidebar .comment-thread.active.resolved:not(.collapsed)")
     .count();
-  const topThreadId = await page
-    .locator(".annotation-sidebar [data-thread-id]")
-    .first()
-    .getAttribute("data-thread-id");
   const bg = await resolvedMark.evaluate((el) => getComputedStyle(el).backgroundColor);
-  const expanded = await page.locator(".comment-thread.active.resolved:not(.collapsed)").count();
-  const ok = isActive === 1 && topThreadId === resolvedId && expanded === 1;
-  if (!ok) failed = true;
-  console.log(
-    `${ok ? "PASS" : "FAIL"} resolved mark active (bg ${bg}) + thread pinned & expanded`,
-  );
+  if (expanded !== 1) failed = true;
+  console.log(`${expanded === 1 ? "PASS" : "FAIL"} resolved thread expanded (bg ${bg})`);
   // Deactivate again for the following scenarios.
   await page.locator(".md-doc h1").click();
   await page.waitForTimeout(200);

@@ -440,7 +440,10 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const docRef = useRef<HTMLDivElement>(null);
+  const sidebarRef = useRef<HTMLDivElement>(null);
   const fileKeyRef = useRef<string | null>(null);
+  // Top offset (px, within the sidebar) of the floating focused-thread card.
+  const [floatTop, setFloatTop] = useState(44);
 
   const sourceMemo = useMemo(
     () => ({
@@ -537,6 +540,34 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     }
   }, [activeId, html, state, selection]);
 
+  // Keep the focused thread card vertically aligned with its highlight
+  // (Google Docs style): recompute on doc scroll and window resize, clamped
+  // so the card stays reachable inside the sidebar.
+  useLayoutEffect(() => {
+    if (!activeId) return;
+    const update = () => {
+      const sidebar = sidebarRef.current;
+      if (!sidebar) return;
+      const mark = docRef.current?.querySelector(
+        `mark.annotation-highlight[data-annotation-id="${activeId}"]`,
+      );
+      if (!mark) {
+        setFloatTop(44);
+        return;
+      }
+      const raw = mark.getBoundingClientRect().top - sidebar.getBoundingClientRect().top;
+      setFloatTop(Math.max(44, Math.min(raw, sidebar.clientHeight - 120)));
+    };
+    update();
+    const scroll = scrollRef.current;
+    scroll?.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    return () => {
+      scroll?.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [activeId, html, state, selection]);
+
   // Clicking a highlight focuses its thread in the sidebar; clicking plain
   // markdown (not a highlight) unselects whatever thread is active.
   useEffect(() => {
@@ -550,13 +581,6 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
         const id = target.getAttribute("data-annotation-id");
         if (!id) return;
         setActiveId(id);
-        // After the re-render the thread is pinned to the top of the sidebar;
-        // scroll once it has moved there.
-        requestAnimationFrame(() => {
-          document
-            .querySelector(`[data-thread-id="${id}"]`)
-            ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-        });
       } else {
         setActiveId(null);
       }
@@ -758,61 +782,73 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
           </div>
         </div>
 
-        <div className="annotation-sidebar">
-          <div className="annotation-sidebar-title">
-            Comments
-            {(state?.annotations?.length ?? 0) > 0 && (
-              <span className="comment-count">{state!.annotations!.length}</span>
-            )}
-          </div>
-          {(state?.annotations?.length ?? 0) === 0 && !error && (
-            <div className="annotation-empty">
-              Select text in the document to comment on it. The comment is
-              queued to the linked thread and the agent answers it in place.
+        {(() => {
+          const all = state?.annotations ?? [];
+          const active = all.find((a) => a.id === activeId) ?? null;
+          const renderItem = (a: Annotation) => (
+            <div key={a.id} data-thread-id={a.id}>
+              <SidebarItem
+                annotation={a}
+                active={a.id === activeId}
+                onActivate={() => {
+                  setActiveId(a.id);
+                  flashHighlight(a.id);
+                }}
+                onDeactivate={() => setActiveId(null)}
+                onQuoteClick={() => flashHighlight(a.id)}
+                onResolveToggle={resolveToggle}
+                onDelete={deleteAnnotation}
+                onReply={addComment}
+                busy={busy}
+              />
             </div>
-          )}
-          {(() => {
-            const all = state?.annotations ?? [];
-            // The selected thread is pinned to the top (wherever it came
-            // from); then open threads in document order; resolved below,
-            // newest first.
-            const active = all.find((a) => a.id === activeId) ?? null;
-            const open = all
-              .filter((a) => a.status === "open" && a.id !== activeId)
-              .sort((a, b) => a.startOffset - b.startOffset);
-            const resolved = all
-              .filter((a) => a.status === "resolved" && a.id !== activeId)
-              .sort((a, b) => lastActivityOf(b) - lastActivityOf(a));
-            const renderItem = (a: Annotation) => (
-              <div key={a.id} data-thread-id={a.id}>
-                <SidebarItem
-                  annotation={a}
-                  active={a.id === activeId}
-                  onActivate={() => {
-                    setActiveId(a.id);
-                    flashHighlight(a.id);
-                  }}
-                  onDeactivate={() => setActiveId(null)}
-                  onQuoteClick={() => flashHighlight(a.id)}
-                  onResolveToggle={resolveToggle}
-                  onDelete={deleteAnnotation}
-                  onReply={addComment}
-                  busy={busy}
-                />
+          );
+
+          // Focused mode (Google Docs style): the column shows only the
+          // selected thread, floated level with its highlight.
+          if (active) {
+            return (
+              <div className="annotation-sidebar focused" ref={sidebarRef}>
+                <button
+                  type="button"
+                  className="sidebar-back"
+                  onClick={() => setActiveId(null)}
+                >
+                  ‹ All comments{all.length > 0 ? ` (${all.length})` : ""}
+                </button>
+                <div className="annotation-sidebar-float" style={{ top: floatTop }}>
+                  {renderItem(active)}
+                </div>
               </div>
             );
-            return (
-              <>
-                {active && renderItem(active)}
-                {open.map(renderItem)}
-                {resolved.length > 0 && (
-                  <div className="sidebar-divider">Resolved</div>
-                )}
-                {resolved.map(renderItem)}
-              </>
-            );
-          })()}
-        </div>
+          }
+
+          // List mode: open threads in document order; resolved below,
+          // newest first.
+          const open = all
+            .filter((a) => a.status === "open")
+            .sort((a, b) => a.startOffset - b.startOffset);
+          const resolved = all
+            .filter((a) => a.status === "resolved")
+            .sort((a, b) => lastActivityOf(b) - lastActivityOf(a));
+          return (
+            <div className="annotation-sidebar" ref={sidebarRef}>
+              <div className="annotation-sidebar-title">
+                Comments
+                {all.length > 0 && <span className="comment-count">{all.length}</span>}
+              </div>
+              {all.length === 0 && !error && (
+                <div className="annotation-empty">
+                  Select text in the document to comment on it. The comment is
+                  queued to the linked thread and the agent answers it in place.
+                </div>
+              )}
+              {open.map(renderItem)}
+              {resolved.length > 0 && <div className="sidebar-divider">Resolved</div>}
+              {resolved.map(renderItem)}
+            </div>
+          );
+        })()}
       </div>
     </div>
   );
