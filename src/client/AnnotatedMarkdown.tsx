@@ -637,7 +637,10 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   const { selection, clearSelection } = useTextSelection(scrollRef, state?.rawMarkdown ?? "");
 
   // The margin's item list: annotations filtered by the search query, in
-  // document order, one card each.
+  // document order, one card each. The render key survives the optimistic →
+  // real swap (clientKeys maps a server id back to the temp key it replaced),
+  // so the card's DOM node is reused and nothing crossfades.
+  const clientKeys = useRef(new Map<string, string>());
   const items = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (state?.annotations ?? [])
@@ -649,7 +652,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
       )
       .slice()
       .sort((a, b) => a.startOffset - b.startOffset)
-      .map((a) => ({ key: a.id, anns: [a] as Annotation[] }));
+      .map((a) => ({ key: clientKeys.current.get(a.id) ?? a.id, anns: [a] as Annotation[] }));
   }, [state?.annotations, query]);
 
   const hoverKey = hoveredId;
@@ -743,13 +746,17 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     };
     // A cluster anchors at its first member's highlight.
     const entries = items
-      .map((it) => ({ id: it.key, anchor: Math.max(0, anchorFor(it.anns[0]) ?? 0) }))
+      .map((it) => ({
+        id: it.key,
+        annId: it.anns[0].id,
+        anchor: Math.max(0, anchorFor(it.anns[0]) ?? 0),
+      }))
       .sort((x, y) => x.anchor - y.anchor);
 
     const GAP = 10;
     const heights = entries.map((e) => cardRefs.current.get(e.id)?.offsetHeight ?? 0);
     const tops: number[] = new Array(entries.length);
-    const activeIdx = entries.findIndex((e) => e.id === activeId);
+    const activeIdx = entries.findIndex((e) => e.annId === activeId);
     if (activeIdx >= 0) {
       tops[activeIdx] = entries[activeIdx].anchor;
       for (let i = activeIdx - 1; i >= 0; i--) {
@@ -930,6 +937,9 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
           );
           return false;
         }
+        // Keep the render key across the swap: the server row inherits the
+        // optimistic card's key, so React reuses the node — no crossfade.
+        if (res.annotation) clientKeys.current.set(res.annotation.id, tempId);
         await load();
         // If the optimistic card got clicked before the real row arrived,
         // its id no longer exists — a dangling activeId would background
@@ -1129,14 +1139,14 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
                 return (
                   <div
                     key={it.key}
-                    data-thread-id={it.key}
+                    data-thread-id={single.id}
                     ref={(el) => {
                       if (el) cardRefs.current.set(it.key, el);
                       else cardRefs.current.delete(it.key);
                     }}
-                    className={`comment-card${isActive ? " active" : ""}${activeId && !isActive ? " backgrounded" : ""}${it.key === hoverKey && !isActive ? " hovered" : ""}${cardsPlaced ? " placed" : ""}`}
-                    onMouseEnter={() => setCardHoverKey(it.key)}
-                    onMouseLeave={() => setCardHoverKey((cur) => (cur === it.key ? null : cur))}
+                    className={`comment-card${isActive ? " active" : ""}${activeId && !isActive ? " backgrounded" : ""}${single.id === hoverKey && !isActive ? " hovered" : ""}${cardsPlaced && cardTops[it.key] !== undefined ? " placed" : ""}`}
+                    onMouseEnter={() => setCardHoverKey(single.id)}
+                    onMouseLeave={() => setCardHoverKey((cur) => (cur === single.id ? null : cur))}
                     style={
                       cardTops[it.key] !== undefined
                         ? { top: cardTops[it.key] }

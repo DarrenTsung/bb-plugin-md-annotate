@@ -529,6 +529,13 @@ await checkNoOverlap("final layout");
     "comment appears optimistically without focused mode",
     `cards=${boxes.length}/${beforeCards + 1} card=${optimisticCard} backgrounded=${backgrounded} popoverGone=${popoverGone}`,
   );
+  // Tag the optimistic card's DOM node: reconciliation must reuse it (same
+  // React key), or the swap crossfades.
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll(".comment-card")) {
+      if (el.textContent.includes("optimistic test comment")) el.__optimisticNode = true;
+    }
+  });
   await page.waitForTimeout(2000); // create latency + reload latency
   const settled = await cardBoxes();
   const stillOne = await page
@@ -536,10 +543,16 @@ await checkNoOverlap("final layout");
     .count();
   const optimisticIds = await page.locator('.comment-card[data-thread-id^="optimistic-"]').count();
   const marksNow = await distinctMarkIds();
+  const sameNode = await page.evaluate(() => {
+    for (const el of document.querySelectorAll(".comment-card")) {
+      if (el.textContent.includes("optimistic test comment")) return el.__optimisticNode === true;
+    }
+    return false;
+  });
   check(
-    settled.length === beforeCards + 1 && stillOne === 1 && optimisticIds === 0 && marksNow === beforeMarks + 1,
-    "optimistic card reconciles to the server row",
-    `cards=${settled.length} card=${stillOne} optimistic=${optimisticIds} marks=${marksNow}/${beforeMarks + 1}`,
+    settled.length === beforeCards + 1 && stillOne === 1 && optimisticIds === 0 && marksNow === beforeMarks + 1 && sameNode,
+    "optimistic card reconciles seamlessly (same DOM node, real id)",
+    `cards=${settled.length} card=${stillOne} optimistic=${optimisticIds} marks=${marksNow}/${beforeMarks + 1} sameNode=${sameNode}`,
   );
   await page.evaluate(() => {
     window.__mock.delayMs = 0;

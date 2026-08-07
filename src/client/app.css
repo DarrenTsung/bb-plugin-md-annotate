@@ -448,10 +448,17 @@ mark.pending-highlight {
   right: 16px;
   z-index: 1;
 }
-/* Enabled one frame after the first placement, so the initial layout doesn't
-   animate every card sliding in from the top. */
+/* Applied on the render that first places a card (top measured), so a
+   late-arriving card never transitions top from 0 — it fades in where it
+   lands via the animation, and only later repositions glide. */
 .comment-card.placed {
   transition: top 0.25s ease, opacity 0.2s ease, visibility 0.2s;
+  animation: card-fade-in 0.2s ease;
+}
+@keyframes card-fade-in {
+  from {
+    opacity: 0;
+  }
 }
 .comment-card.active {
   z-index: 2;
