@@ -5,6 +5,9 @@ that answers them **one at a time**. A port of
 [md-annotate](https://github.com/DarrenTsung/md-annotate) from standalone
 daemon + iTerm AppleScript to a bb plugin.
 
+## Screenshot
+<img width="1069" height="546" alt="Screenshot 2026-08-07 at 10 44 03 AM" src="https://github.com/user-attachments/assets/6fa04473-3d81-4d1f-a644-bb4bb12b8ea9" />
+
 ## What it does
 
 Comment on a markdown file the way you would a Google Doc: select text,
