@@ -291,6 +291,33 @@ await reportMarks("after click on plain text");
   check(after > before, "search scrolls the doc to the top match", `scrollTop ${before} -> ${after}`);
   await reportMarks("marks survive filtering");
 
+  // The top match opens (a resolved thread leaves its one-line collapse) and
+  // the query is painted via the CSS Custom Highlight API.
+  const collapsed = await page
+    .locator(`.comment-card[data-thread-id="${ids.clamToken}"] .comment-thread.collapsed`)
+    .count();
+  const fullThread = await page
+    .locator(`.comment-card[data-thread-id="${ids.clamToken}"] .thread-comments`)
+    .count();
+  check(
+    collapsed === 0 && fullThread === 1,
+    "top search match opens its thread",
+    `collapsed=${collapsed} fullThread=${fullThread}`,
+  );
+  const hits = await page.evaluate(() => CSS.highlights?.get("annotate-search")?.size ?? -1);
+  check(hits >= 1, "search text is highlighted inside the card", `ranges=${hits}`);
+
+  // Clearing the query drops both the forced-open state and the highlight.
+  await page.locator(".annotate-search").fill("");
+  await page.waitForTimeout(400);
+  const recollapsed = await page
+    .locator(`.comment-card[data-thread-id="${ids.clamToken}"] .comment-thread.collapsed`)
+    .count();
+  const cleared = await page.evaluate(() => (CSS.highlights?.has("annotate-search") ? 1 : 0));
+  check(recollapsed === 1 && cleared === 0, "clearing search recollapses and unhighlights", `collapsed=${recollapsed} highlight=${cleared}`);
+  await page.locator(".annotate-search").fill("clam");
+  await page.waitForTimeout(500);
+
   await page.locator(".annotate-search").fill("xyzzy-no-match");
   await page.waitForTimeout(300);
   const none = await cardBoxes();

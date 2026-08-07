@@ -274,6 +274,8 @@ function ResolvedCollapsedBody({ annotation: a }: { annotation: Annotation }) {
 function CommentCard(props: {
   annotation: Annotation;
   active: boolean;
+  /** Show the full thread without entering focused mode — the top search match. */
+  forceOpen?: boolean;
   onActivate: () => void;
   onDeactivate: () => void;
   onQuoteClick: () => void;
@@ -285,6 +287,7 @@ function CommentCard(props: {
   const {
     annotation: a,
     active,
+    forceOpen,
     onActivate,
     onDeactivate,
     onQuoteClick,
@@ -296,9 +299,10 @@ function CommentCard(props: {
 
   const isResolved = a.status === "resolved";
   const pending = pendingNeedsReply(a);
+  const expanded = active || !!forceOpen;
 
-  // Resolved threads collapse to a one-line summary unless active.
-  if (isResolved && !active) {
+  // Resolved threads collapse to a one-line summary unless open.
+  if (isResolved && !expanded) {
     return (
       <div
         className="comment-thread resolved collapsed"
@@ -370,7 +374,7 @@ function CommentCard(props: {
         // Inactive cards stay compact: first and last comment only, with the
         // hidden middle summarized as a clickable "⋯ N more". Active shows all.
         const visible =
-          active || a.comments.length <= 2
+          expanded || a.comments.length <= 2
             ? a.comments
             : [a.comments[0], a.comments[a.comments.length - 1]];
         const hiddenCount = a.comments.length - visible.length;
@@ -412,13 +416,13 @@ function CommentCard(props: {
                         onQuoteClick();
                       }}
                     >
-                      {a.selectedText.length > 60
+                      {!expanded && a.selectedText.length > 60
                         ? a.selectedText.slice(0, 57) + "..."
                         : a.selectedText}
                     </blockquote>
                   )}
                   <div
-                    className={`comment-text${active ? "" : " clamped"}`}
+                    className={`comment-text${expanded ? "" : " clamped"}`}
                     dangerouslySetInnerHTML={{ __html: renderCommentMarkdown(c.text) }}
                   />
                 </div>
@@ -798,6 +802,35 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     scroll.scrollTo({ top: Math.max(0, top - 90), behavior: "smooth" });
   }, [query, items]);
 
+  // Paint the query inside the visible cards with the CSS Custom Highlight
+  // API — ranges over live text nodes, so React's DOM is never touched.
+  useEffect(() => {
+    const highlights = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights;
+    const HighlightCtor = (globalThis as Record<string, unknown>).Highlight as
+      | (new (...ranges: Range[]) => unknown)
+      | undefined;
+    if (!highlights || !HighlightCtor) return;
+    highlights.delete("annotate-search");
+    const q = query.trim().toLowerCase();
+    const margin = marginRef.current;
+    if (!q || !margin) return;
+    const ranges: Range[] = [];
+    const walker = document.createTreeWalker(margin, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const lower = (n.nodeValue ?? "").toLowerCase();
+      for (let i = lower.indexOf(q); i !== -1; i = lower.indexOf(q, i + q.length)) {
+        const r = new Range();
+        r.setStart(n, i);
+        r.setEnd(n, i + q.length);
+        ranges.push(r);
+      }
+    }
+    if (ranges.length) highlights.set("annotate-search", new HighlightCtor(...ranges));
+    return () => {
+      highlights.delete("annotate-search");
+    };
+  }, [query, items, state, activeId, cardsPlaced, measureNonce]);
+
   // Clicking a highlight focuses its thread in the sidebar; clicking plain
   // markdown (not a highlight) unselects whatever thread is active.
   useEffect(() => {
@@ -1071,6 +1104,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
                     <CommentCard
                       annotation={single}
                       active={isActive}
+                      forceOpen={query.trim() !== "" && it.key === items[0]?.key}
                       onActivate={() => {
                         setActiveId(single.id);
                         flashHighlight(single.id);

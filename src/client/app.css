@@ -95,6 +95,13 @@
   color: var(--ma-text-muted);
 }
 
+/* Query hits inside the comment cards (CSS Custom Highlight API — the
+   ranges are registered under this name by the search effect). */
+::highlight(annotate-search) {
+  background: color-mix(in oklab, #fbbf24 45%, transparent);
+  color: inherit;
+}
+
 .annotate-body {
   display: flex;
   flex: 1;
