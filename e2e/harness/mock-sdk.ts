@@ -98,6 +98,24 @@ const annotations: any[] = [
       { author: "agent", text: "Moved it up into the pitch's first paragraph.", min: 110 },
     ],
   }),
+  // Two resolved threads on adjacent text in "The turn" paragraph with no
+  // open thread between them: the margin collapses them into a single
+  // "2 resolved" cluster card.
+  makeAnnotation({
+    sel: "draw up to five cards",
+    status: "resolved",
+    createdMin: 140,
+    comments: [
+      { author: "user", text: "Is it draw-up-to or draw-exactly? The pitch says five.", kind: "question", min: 140 },
+      { author: "agent", text: "Draw up to five — clarified the wording.", min: 130 },
+    ],
+  }),
+  makeAnnotation({
+    sel: "moves your clam token along it",
+    status: "resolved",
+    createdMin: 100,
+    comments: [{ author: "user", text: "Love the clam token.", min: 100 }],
+  }),
   // A selection made across a soft-wrapped list line, with the trailing
   // newline the DOM capture picks up at a line end: it never byte-matches the
   // raw slice OR the rendered text, and the server marked it stale — the

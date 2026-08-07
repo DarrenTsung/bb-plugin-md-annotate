@@ -64,6 +64,29 @@
   color: var(--destructive);
 }
 
+/* Header search: filters the margin cards and scrolls the doc to the
+   topmost match while typing. */
+.annotate-search {
+  flex: 0 1 240px;
+  min-width: 110px;
+  margin-left: auto;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-family: inherit;
+  border: 1px solid var(--ma-border);
+  border-radius: 6px;
+  background: var(--ma-bg);
+  color: var(--ma-text);
+  outline: none;
+}
+.annotate-search:focus {
+  border-color: var(--ma-primary);
+  box-shadow: 0 0 0 2px var(--ma-primary-light);
+}
+.annotate-search::placeholder {
+  color: var(--ma-text-muted);
+}
+
 .annotate-body {
   display: flex;
   flex: 1;
@@ -604,6 +627,36 @@ mark.pending-highlight {
   white-space: nowrap;
   padding-left: 20px;
 }
+
+/* A run of adjacent resolved threads stacked into one card. */
+.comment-thread.cluster {
+  padding: 0;
+}
+.cluster-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 11px;
+  color: var(--ma-text-muted);
+  cursor: pointer;
+}
+.cluster-summary:hover { background: var(--ma-bg-secondary); }
+.cluster-count { flex: 1; }
+.cluster-chevron {
+  flex-shrink: 0;
+  transition: transform 0.15s ease;
+}
+.cluster-chevron.open { transform: rotate(90deg); }
+.cluster-member {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 8px;
+  border-top: 1px solid var(--ma-border);
+  cursor: pointer;
+}
+.cluster-member:hover { background: var(--ma-bg-secondary); }
 
 /* ---- comments in a thread ------------------------------------------------ */
 

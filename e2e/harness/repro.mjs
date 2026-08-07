@@ -42,6 +42,8 @@ const ids = await page.evaluate(() => {
     resolved: find("boardwalk is shared"),
     softWrap: find("most stalls"),
     longThread: find("refresh the tide pool"),
+    drawFive: find("draw up to five"),
+    clamToken: find("clam token"),
     lost: find("deleted from the doc"),
   };
 });
@@ -117,7 +119,7 @@ async function checkAligned(label, id) {
 {
   await page.waitForTimeout(300);
   const boxes = await cardBoxes();
-  check(boxes.length === 6, `all six cards placed`, `got ${boxes.length}`);
+  check(boxes.length === 7, `seven cards placed (6 singles + 1 cluster)`, `got ${boxes.length}`);
   await checkNoOverlap("resting layout");
 }
 
@@ -231,7 +233,7 @@ async function checkAligned(label, id) {
   await page.locator(".md-doc p").first().click({ position: { x: 5, y: 5 } });
   await page.waitForTimeout(400);
   const atRest = await cardBoxes();
-  check(atRest.length === 6, "deactivating restores all cards", `visible=${atRest.length}`);
+  check(atRest.length === 7, "deactivating restores all cards", `visible=${atRest.length}`);
   await page.locator(`.comment-card[data-thread-id="${ids.longThread}"]`).click();
   await page.waitForTimeout(400);
   const card = page.locator(`.comment-card[data-thread-id="${ids.longThread}"]`);
@@ -272,6 +274,66 @@ await page.waitForTimeout(400);
   await checkNoOverlap("layout after deactivation");
 }
 await reportMarks("after click on plain text");
+
+// 7b. Adjacent resolved threads collapse into one "2 resolved" cluster;
+// click opens it in place; clicking a member focuses that thread.
+{
+  const cluster = page.locator('.comment-card[data-cluster-size="2"]');
+  check((await cluster.count()) === 1, "adjacent resolved threads form one cluster card");
+  const summary = (await cluster.locator(".cluster-count").textContent())?.trim();
+  check(summary === "2 resolved", "cluster summarizes its size", `text="${summary}"`);
+  check((await cluster.locator(".cluster-member").count()) === 0, "cluster starts folded");
+
+  await cluster.locator(".cluster-summary").click();
+  await page.waitForTimeout(300);
+  const members = await cluster.locator(".cluster-member").count();
+  check(members === 2, "clicking the cluster unfolds both members", `members=${members}`);
+  await checkNoOverlap("layout with cluster open");
+
+  await cluster.locator(`.cluster-member[data-annotation-id="${ids.drawFive}"]`).click();
+  await page.waitForTimeout(400);
+  const focused = await page
+    .locator(`.comment-card[data-thread-id="${ids.drawFive}"] .comment-thread.active.resolved`)
+    .count();
+  const visible = await cardBoxes();
+  check(focused === 1 && visible.length === 1, "clicking a member focuses that thread", `focused=${focused} visible=${visible.length}`);
+
+  await page.locator(".md-doc p").first().click({ position: { x: 5, y: 5 } });
+  await page.waitForTimeout(400);
+  check((await page.locator('.comment-card[data-cluster-size="2"]').count()) === 1, "deactivating re-folds the thread into its cluster");
+  await cluster.locator(".cluster-summary").click(); // fold back for later sections
+  await page.waitForTimeout(300);
+}
+
+// 7c. Header search filters the cards and scrolls the doc to the top match.
+{
+  const scrollTopOf = () => page.evaluate(() => document.querySelector(".annotate-scroll").scrollTop);
+  const before = await scrollTopOf();
+  await page.locator(".annotate-search").fill("clam");
+  await page.waitForTimeout(700);
+  const boxes = await cardBoxes();
+  check(
+    boxes.length === 1 && boxes[0].id === ids.clamToken,
+    "search filters to the matching card",
+    `visible=${boxes.length} id=${boxes[0]?.id === ids.clamToken}`,
+  );
+  const after = await scrollTopOf();
+  check(after > before, "search scrolls the doc to the top match", `scrollTop ${before} -> ${after}`);
+  await reportMarks("marks survive filtering");
+
+  await page.locator(".annotate-search").fill("xyzzy-no-match");
+  await page.waitForTimeout(300);
+  const none = await cardBoxes();
+  const hint = await page.locator(".annotation-empty").textContent();
+  check(none.length === 0 && /No comments match/.test(hint ?? ""), "no-match search shows the empty hint");
+
+  await page.locator(".annotate-search").fill("");
+  await page.waitForTimeout(400);
+  const restored = await cardBoxes();
+  check(restored.length === 7, "clearing the search restores all cards", `visible=${restored.length}`);
+  await page.evaluate(() => document.querySelector(".annotate-scroll").scrollTo(0, 0));
+  await page.waitForTimeout(300);
+}
 
 // 8. Reloads keep marks and cards stable.
 await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -334,7 +396,11 @@ await checkNoOverlap("final layout");
 {
   const btn = page.locator(".delete-resolved-btn");
   const label = (await btn.textContent())?.trim();
-  check(label === "Delete 1 Resolved", "header shows Delete 1 Resolved", `label="${label}"`);
+  check(label === "Delete 3 Resolved", "header shows Delete 3 Resolved", `label="${label}"`);
+  const resolvedMarks =
+    (await page.locator(`mark.annotation-highlight[data-annotation-id="${ids.resolved}"]`).count()) +
+    (await page.locator(`mark.annotation-highlight[data-annotation-id="${ids.drawFive}"]`).count()) +
+    (await page.locator(`mark.annotation-highlight[data-annotation-id="${ids.clamToken}"]`).count());
 
   page.once("dialog", (d) => void d.dismiss());
   await btn.click();
@@ -345,13 +411,15 @@ await checkNoOverlap("final layout");
   page.once("dialog", (d) => void d.accept());
   await btn.click();
   await page.waitForTimeout(500);
-  const gone = await page.locator(`.comment-card[data-thread-id="${ids.resolved}"]`).count();
+  const gone =
+    (await page.locator(`.comment-card[data-thread-id="${ids.resolved}"]`).count()) +
+    (await page.locator('.comment-card[data-cluster-size]').count());
   const marksNow = await markCount();
   const btnGone = await page.locator(".delete-resolved-btn").count();
   check(
-    gone === 0 && marksNow === initial - 1 && btnGone === 0,
-    "accepting deletes the resolved thread, its mark, and the button",
-    `card=${gone} marks=${marksNow}/${initial - 1} btn=${btnGone}`,
+    gone === 0 && marksNow === initial - resolvedMarks && btnGone === 0,
+    "accepting deletes all resolved threads, their marks, and the button",
+    `cards=${gone} marks=${marksNow}/${initial - resolvedMarks} btn=${btnGone}`,
   );
   await checkNoOverlap("layout after bulk delete");
 }
