@@ -195,30 +195,18 @@ export default async function plugin(bb: BbPluginApi) {
 
   // ---- push to the agent ----------------------------------------------------
 
+  // Deliberately terse: the ping is only a doorbell. Everything it used to
+  // carry (quote, comment text, id, instructions) is re-delivered in full by
+  // annotations_next — and a ping lives in the thread history, re-billed as
+  // input on every later turn.
   function buildPushMessage(
-    annotation: Annotation,
+    _annotation: Annotation,
     resolved: ResolvedFile,
     opts: { followUp: boolean },
   ): string {
-    const lastUser = [...annotation.comments].reverse().find((c) => c.author === "user");
-    const quote = annotation.selectedText.split("\n").slice(0, 3).join(" ");
-    const head = opts.followUp
-      ? `✏️ Follow-up comment on annotation \`${annotation.id}\` in \`${resolved.displayPath}\``
-      : `📌 New comment on \`${resolved.displayPath}\` (annotation \`${annotation.id}\`)`;
-    const lines = [
-      head,
-      "",
-      `> ${quote.length > 200 ? quote.slice(0, 197) + "..." : quote}`,
-      "",
-      `**Comment:** ${lastUser?.text ?? ""}`,
-      "",
-      `File: ${resolved.absPath}`,
-      "",
-      opts.followUp
-        ? `The user added a comment while you may be working on this annotation. Re-read it with \`annotations_show\` before replying.`
-        : `Take it with \`annotations_next\` (one at a time) and put your full reply in \`annotations_reply\` (annotationId: \`${annotation.id}\`, resolve: true when addressed). You may edit the document to address it and mention what you changed.`,
-    ];
-    return lines.join("\n");
+    return opts.followUp
+      ? `✏️ Follow-up comment on \`${resolved.displayPath}\` — if you're mid-annotation, re-read it with \`annotations_show\` before replying; otherwise \`annotations_next\` has it.`
+      : `📌 New comment on \`${resolved.displayPath}\` — take it with \`annotations_next\` when you get a chance.`;
   }
 
   async function pushToThreads(fileKey: string, annotation: Annotation, resolved: ResolvedFile, followUp: boolean) {
