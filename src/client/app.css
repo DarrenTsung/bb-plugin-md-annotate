@@ -348,20 +348,18 @@ mark.pending-highlight {
 }
 .btn-sm { padding: 4px 10px; font-size: 11.5px; }
 
-/* Submit-shortcut hint (⌘ ↵) inside the Comment buttons. */
+/* Submit-shortcut hint (⌘↵) inside the Comment buttons — plain faint text,
+   no key-cap boxes. */
 .btn-kbd {
   display: inline-flex;
-  gap: 2px;
-  margin-left: 2px;
+  gap: 1px;
+  margin-left: 1px;
 }
 .btn-kbd kbd {
   font-family: inherit;
-  font-size: 9.5px;
+  font-size: 10px;
   line-height: 1;
-  padding: 2px 3px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.2);
-  border: 1px solid rgba(255, 255, 255, 0.3);
+  opacity: 0.65;
 }
 
 /* ---- sidebar ------------------------------------------------------------- */
