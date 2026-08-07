@@ -370,22 +370,62 @@ export function getHighlightPosition(annotationId: string): number | null {
   return rect.top + scrollTop;
 }
 
-/** Scroll the first highlight for an annotation into view. */
-export function scrollToHighlight(annotationId: string): void {
+/**
+ * Smooth-scroll an annotation's highlight to the center of its view, like
+ * `scrollIntoView({block: "center"})` — but computed by hand so the
+ * destination is known up front. Returns how far `shiftTarget`'s viewport
+ * position will have moved *up* (px) once the scroll lands: the sum of the
+ * applied deltas of every scrolled container that also contains it (plus the
+ * window). A caller placing UI relative to the post-scroll view subtracts
+ * this from a rect measured now instead of waiting out the animation.
+ */
+export function scrollToHighlight(annotationId: string, shiftTarget?: Element | null): number {
   const mark = document.querySelector(
     `.annotation-highlight[data-annotation-id="${annotationId}"]`,
   );
-  mark?.scrollIntoView({ behavior: "smooth", block: "center" });
+  if (!mark) return 0;
+  let shift = 0;
+  const rect = mark.getBoundingClientRect();
+  // Viewport-coordinate center of the mark, updated as each ancestor's
+  // pending scroll is accounted for.
+  let markCenter = rect.top + rect.height / 2;
+
+  for (let el = mark.parentElement; el; el = el.parentElement) {
+    const s = getComputedStyle(el);
+    if (!/(auto|scroll|overlay)/.test(s.overflowY) || el.scrollHeight <= el.clientHeight) continue;
+    const r = el.getBoundingClientRect();
+    const viewCenter = r.top + el.clientHeight / 2;
+    const target = Math.max(
+      0,
+      Math.min(el.scrollTop + (markCenter - viewCenter), el.scrollHeight - el.clientHeight),
+    );
+    const applied = target - el.scrollTop;
+    if (applied !== 0) el.scrollTo({ top: target, behavior: "smooth" });
+    markCenter -= applied;
+    if (shiftTarget && el.contains(shiftTarget)) shift += applied;
+  }
+
+  const maxY = document.documentElement.scrollHeight - window.innerHeight;
+  if (maxY > 0) {
+    const target = Math.max(
+      0,
+      Math.min(window.scrollY + (markCenter - window.innerHeight / 2), maxY),
+    );
+    const applied = target - window.scrollY;
+    if (applied !== 0) window.scrollTo({ top: target, behavior: "smooth" });
+    if (shiftTarget) shift += applied;
+  }
+  return shift;
 }
 
-/** Scroll to an annotation's highlight and pulse it so the user sees which
- *  text the thread is about (the doc no longer embeds inline comment cards). */
+/** Pulse an annotation's highlight so the user sees which text the thread is
+ *  about. Scrolling there is separate (`scrollToHighlight`), because the
+ *  caller placing the focused card needs the scroll's predicted destination. */
 export function flashHighlight(annotationId: string): void {
   const mark = document.querySelector(
     `.annotation-highlight[data-annotation-id="${annotationId}"]`,
   );
   if (!mark) return;
-  mark.scrollIntoView({ behavior: "smooth", block: "center" });
   mark.classList.add("flash");
   window.setTimeout(() => mark.classList.remove("flash"), 900);
 }

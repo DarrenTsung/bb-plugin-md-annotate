@@ -231,8 +231,17 @@ await report("after click while selection open");
   await page.waitForTimeout(200);
   // Activate a thread from the list; its highlight is now ~1.5 viewports down.
   await page.locator('.annotation-sidebar [data-thread-id="ann-1"]').click();
-  // Let the smooth scroll run and the placement settle.
-  await page.waitForTimeout(1400);
+  // The destination is computed up front, so the card must already sit at its
+  // final document position while the smooth scroll is still running.
+  await page.waitForTimeout(100);
+  const early = await page.evaluate(() => ({
+    cardDocTop:
+      (document.querySelector(".annotation-sidebar-float")?.getBoundingClientRect().top ?? -9999) +
+      window.scrollY,
+    scrollY: window.scrollY,
+  }));
+  // Let the smooth scroll finish.
+  await page.waitForTimeout(1300);
   const { offsetInView, scrollY } = await page.evaluate(() => ({
     offsetInView: document.querySelector(".annotation-sidebar-float")?.getBoundingClientRect().top ?? -999,
     scrollY: window.scrollY,
@@ -241,6 +250,13 @@ await report("after click while selection open");
   if (!ok) failed = true;
   console.log(
     `${ok ? "PASS" : "FAIL"} focused card placed after activation scroll (scrollY=${Math.round(scrollY)}, offsetInView=${Math.round(offsetInView)})`,
+  );
+  // Early placement: mid-scroll, the card's document position already matched
+  // the final destination (final view top = final scrollY).
+  const earlyOk = early.scrollY < scrollY && Math.abs(early.cardDocTop - scrollY) < 80;
+  if (!earlyOk) failed = true;
+  console.log(
+    `${earlyOk ? "PASS" : "FAIL"} card at destination before scroll settles (earlyCardDocTop=${Math.round(early.cardDocTop)}, finalScrollY=${Math.round(scrollY)}, earlyScrollY=${Math.round(early.scrollY)})`,
   );
 }
 

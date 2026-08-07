@@ -5,7 +5,7 @@ import type { PluginFileOpenerProps } from "@bb/plugin-sdk/app";
 import type { rpcContract } from "../../server";
 import type { Annotation, AnnotateSource, FileState } from "../types";
 import { renderMarkdown } from "./markdown.js";
-import { applyHighlights, flashHighlight } from "./highlight.js";
+import { applyHighlights, flashHighlight, scrollToHighlight } from "./highlight.js";
 import { useTextSelection } from "./useTextSelection.js";
 
 type Rpc = ReturnType<typeof useRpc<typeof rpcContract>>;
@@ -436,6 +436,12 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   // Offset (px) pushing the focused-thread card down to the top of the
   // *visible* part of the column.
   const [floatTop, setFloatTop] = useState(0);
+  // How far the sidebar's viewport position is about to shift because
+  // activating a thread started a smooth scroll toward its highlight
+  // (scrollToHighlight's prediction). Consumed by the placement effect.
+  const pendingShiftRef = useRef(0);
+  // Bumped when an already-focused card must re-place (quote click scrolls).
+  const [placeNonce, setPlaceNonce] = useState(0);
 
   const sourceMemo = useMemo(
     () => ({
@@ -537,50 +543,30 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   // when a host container scrolls the whole panel (so the column's top is
   // off-screen above), push the card down to the visible top instead.
   //
-  // Activation usually also smooth-scrolls the doc to the highlight
-  // (flashHighlight), and when the *host* is what scrolls, the view the card
-  // should sit at the top of is the post-scroll one — so keep recomputing
-  // until the geometry stops moving rather than measuring once.
+  // Activation usually also smooth-scrolls the doc to the highlight, and when
+  // the *host* is what scrolls, the view the card should sit at the top of is
+  // the post-scroll one. scrollToHighlight predicted how far the sidebar's
+  // viewport position will shift (pendingShiftRef), so the destination is
+  // known now — place the card there directly instead of waiting out the
+  // animation.
   useLayoutEffect(() => {
     if (!activeId) return;
     const sidebar = sidebarRef.current;
     if (!sidebar) return;
     sidebar.scrollTo({ top: 0 });
-    const compute = () => {
-      const sidebarTop = sidebar.getBoundingClientRect().top;
-      let visibleTop = 0; // window viewport fallback
-      for (let a = sidebar.parentElement; a; a = a.parentElement) {
-        const s = getComputedStyle(a);
-        if (/(auto|scroll|overlay)/.test(s.overflowY) && a.scrollHeight > a.clientHeight) {
-          visibleTop = a.getBoundingClientRect().top;
-          break;
-        }
+    const shift = pendingShiftRef.current;
+    pendingShiftRef.current = 0;
+    const sidebarTop = sidebar.getBoundingClientRect().top - shift;
+    let visibleTop = 0; // window viewport fallback
+    for (let a = sidebar.parentElement; a; a = a.parentElement) {
+      const s = getComputedStyle(a);
+      if (/(auto|scroll|overlay)/.test(s.overflowY) && a.scrollHeight > a.clientHeight) {
+        visibleTop = a.getBoundingClientRect().top;
+        break;
       }
-      setFloatTop(Math.max(0, visibleTop - sidebarTop));
-    };
-    compute();
-    let lastTop = sidebar.getBoundingClientRect().top;
-    let stillFrames = 0;
-    let raf = 0;
-    const started = performance.now();
-    const tick = () => {
-      const top = sidebar.getBoundingClientRect().top;
-      if (top === lastTop) {
-        stillFrames++;
-      } else {
-        stillFrames = 0;
-        lastTop = top;
-        compute();
-      }
-      if (stillFrames < 5 && performance.now() - started < 1500) {
-        raf = requestAnimationFrame(tick);
-      } else {
-        compute();
-      }
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [activeId]);
+    }
+    setFloatTop(Math.max(0, visibleTop - sidebarTop));
+  }, [activeId, placeNonce]);
 
   // Clicking a highlight focuses its thread in the sidebar; clicking plain
   // markdown (not a highlight) unselects whatever thread is active.
@@ -760,11 +746,17 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
                 annotation={a}
                 active={a.id === activeId}
                 onActivate={() => {
+                  pendingShiftRef.current = scrollToHighlight(a.id, sidebarRef.current);
                   setActiveId(a.id);
+                  setPlaceNonce((n) => n + 1);
                   flashHighlight(a.id);
                 }}
                 onDeactivate={() => setActiveId(null)}
-                onQuoteClick={() => flashHighlight(a.id)}
+                onQuoteClick={() => {
+                  pendingShiftRef.current = scrollToHighlight(a.id, sidebarRef.current);
+                  setPlaceNonce((n) => n + 1);
+                  flashHighlight(a.id);
+                }}
                 onResolveToggle={resolveToggle}
                 onDelete={deleteAnnotation}
                 onReply={addComment}
