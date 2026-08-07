@@ -205,8 +205,12 @@ export default async function plugin(bb: BbPluginApi) {
     opts: { followUp: boolean },
   ): string {
     return opts.followUp
-      ? `✏️ Follow-up comment on \`${resolved.displayPath}\` — if you're mid-annotation, re-read it with \`annotations_show\` before replying; otherwise \`annotations_next\` has it.`
+      ? `✏️ Follow-up comment on \`${resolved.displayPath}\` — \`annotations_next\` will re-show it.`
       : `📌 New comment on \`${resolved.displayPath}\` — take it with \`annotations_next\` when you get a chance.`;
+  }
+
+  function isPingText(text: string): boolean {
+    return text.startsWith("📌 New comment on") || text.startsWith("✏️ Follow-up comment on");
   }
 
   async function pushToThreads(fileKey: string, annotation: Annotation, resolved: ResolvedFile, followUp: boolean) {
@@ -221,9 +225,17 @@ export default async function plugin(bb: BbPluginApi) {
       : store.getThreadsForFile(fileKey).slice(0, 1);
     for (const threadId of targets) {
       try {
+        // The ping queues behind whatever the agent is doing rather than
+        // steering into its current turn — and one waiting ping is enough,
+        // since annotations_next delivers every comment queued behind it.
+        // If the queue can't be read, err on the side of pinging.
+        const queued = await bb.sdk.threads.queuedMessages.list({ threadId }).catch(() => []);
+        if (queued.some((m) => m.content.some((c) => c.type === "text" && isPingText(c.text)))) {
+          continue;
+        }
         await bb.sdk.threads.send({
           threadId,
-          mode: "auto",
+          mode: "queue-if-active",
           input: [{ type: "text", text, mentions: [] }],
         });
       } catch (err) {
