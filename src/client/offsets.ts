@@ -5,6 +5,7 @@
  * selection is located within its block, then fuzzy-matched against the raw
  * source near the estimated position.
  */
+import { looseNormalizeNeedle, looseNormalizeWithMap } from "../textNormalize.js";
 
 export interface SourceOffset {
   startOffset: number;
@@ -137,6 +138,38 @@ function fuzzyFindInSource(
     }
   } catch {
     // fall through
+  }
+
+  // Loose match: the DOM text has the renderer's transforms applied (emphasis
+  // markers consumed, curly quotes) while the raw has the markdown syntax —
+  // drop the markers and fold the quotes on both sides, then map the hit back
+  // to raw offsets. This returns the *exact* raw span, unlike the first-words
+  // guess below, so selections across italics land precisely.
+  {
+    const needle = looseNormalizeNeedle(selectedText);
+    if (needle) {
+      const loose = looseNormalizeWithMap(searchRegion);
+      let bestIdx = -1;
+      let bestDist = Infinity;
+      let from = 0;
+      while (true) {
+        const idx = loose.text.indexOf(needle, from);
+        if (idx === -1) break;
+        const absPos = searchStart + loose.map[idx];
+        const dist = Math.abs(absPos - approximateStart);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestIdx = idx;
+        }
+        from = idx + 1;
+      }
+      if (bestIdx !== -1) {
+        return {
+          start: searchStart + loose.map[bestIdx],
+          end: searchStart + loose.map[bestIdx + needle.length - 1] + 1,
+        };
+      }
+    }
   }
 
   // First-words fallback.

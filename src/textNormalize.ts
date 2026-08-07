@@ -38,3 +38,46 @@ export function normalizeWithMap(s: string): { text: string; map: number[] } {
 export function normalizeNeedle(s: string): string {
   return s.replace(/\s+/g, " ").trim();
 }
+
+/**
+ * Loose normalization, for matching *rendered* text against *raw* markdown:
+ * on top of whitespace collapsing, drops inline emphasis/code markers
+ * (`*` `_` `` ` `` `~`, which the renderer consumes) and folds the
+ * typographer's curly quotes back to straight ones. Applied to both sides,
+ * so a raw slice like `a *renderer behaviour* or "so"` matches its rendered
+ * form `a renderer behaviour or “so”` — and vice versa.
+ */
+const LOOSE_DROP = /[*_`~]/;
+const LOOSE_FOLD: Record<string, string> = {
+  "“": '"',
+  "”": '"',
+  "‘": "'",
+  "’": "'",
+};
+
+export function looseNormalizeWithMap(s: string): { text: string; map: number[] } {
+  let text = "";
+  const map: number[] = [];
+  let pendingWs = -1;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (/\s/.test(ch)) {
+      if (pendingWs === -1) pendingWs = i;
+      continue;
+    }
+    if (LOOSE_DROP.test(ch)) continue;
+    if (pendingWs !== -1 && text.length > 0) {
+      text += " ";
+      map.push(pendingWs);
+    }
+    pendingWs = -1;
+    text += LOOSE_FOLD[ch] ?? ch;
+    map.push(i);
+  }
+  return { text, map };
+}
+
+/** The needle-side normalization matching `looseNormalizeWithMap`'s haystack. */
+export function looseNormalizeNeedle(s: string): string {
+  return looseNormalizeWithMap(s).text;
+}

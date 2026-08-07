@@ -8,7 +8,12 @@
  */
 import type { Annotation } from "../types.js";
 import { buildSourceMap } from "./offsets.js";
-import { normalizeNeedle, normalizeWithMap } from "../textNormalize.js";
+import {
+  looseNormalizeNeedle,
+  looseNormalizeWithMap,
+  normalizeNeedle,
+  normalizeWithMap,
+} from "../textNormalize.js";
 
 interface HighlightRange {
   annotationId: string;
@@ -216,8 +221,21 @@ function findNormalizedMatch(
   if (!normNeedle) return null;
   const norm = normalizeWithMap(haystack);
   const idx = norm.text.indexOf(normNeedle);
-  if (idx === -1) return null;
-  return { start: norm.map[idx], end: norm.map[idx + normNeedle.length - 1] + 1 };
+  if (idx !== -1) {
+    return { start: norm.map[idx], end: norm.map[idx + normNeedle.length - 1] + 1 };
+  }
+  // Loose tier: the stored text may be a *raw* slice (italic markers, straight
+  // quotes) while the haystack is rendered text (markers consumed, curly
+  // quotes) — drop the markup and fold the quotes on both sides.
+  const looseNeedle = looseNormalizeNeedle(needle);
+  if (!looseNeedle) return null;
+  const loose = looseNormalizeWithMap(haystack);
+  const looseIdx = loose.text.indexOf(looseNeedle);
+  if (looseIdx === -1) return null;
+  return {
+    start: loose.map[looseIdx],
+    end: loose.map[looseIdx + looseNeedle.length - 1] + 1,
+  };
 }
 
 function highlightTextInElement(

@@ -363,6 +363,48 @@ console.log("marks with pending:", await markCount(), "+pending:", await page.lo
 await page.locator(".annotate-header").click();
 await reportMarks("after dismissing selection");
 
+// 9b. A selection across italics and typographer quotes (raw has *markers*
+// and straight quotes, DOM has neither) must produce a pending highlight
+// covering exactly the selected text — this was off by the list marker and
+// bold syntax before the loose-normalized match.
+{
+  await page.evaluate(() => {
+    const li = Array.from(document.querySelectorAll(".md-doc li")).find((l) =>
+      l.textContent.includes("not defects"),
+    );
+    const walker = document.createTreeWalker(li, NodeFilter.SHOW_TEXT);
+    let startNode, startOff, endNode, endOff, n;
+    while ((n = walker.nextNode())) {
+      const t = n.textContent;
+      let i = t.indexOf("defects.");
+      if (i >= 0 && !startNode) { startNode = n; startOff = i; }
+      i = t.indexOf("actually moves.");
+      if (i >= 0) { endNode = n; endOff = i + "actually moves.".length; }
+    }
+    const range = document.createRange();
+    range.setStart(startNode, startOff);
+    range.setEnd(endNode, endOff);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.querySelector(".md-doc").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  });
+  await page.evaluate(() => document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true })));
+  await page.waitForTimeout(500);
+  const pendingText = await page.evaluate(() =>
+    Array.from(document.querySelectorAll("mark.pending-highlight"))
+      .map((m) => m.textContent)
+      .join(""),
+  );
+  check(
+    pendingText.startsWith("defects. The interesting") && pendingText.endsWith("actually moves."),
+    "selection across italics + curly quotes highlights exactly",
+    `got "${pendingText.slice(0, 20)}…${pendingText.slice(-18)}"`,
+  );
+  await page.locator(".annotate-header").click();
+  await reportMarks("after dismissing italic selection");
+}
+
 // 10. Click a highlight right after a reload lands (race the reapply).
 await page.evaluate(() => window.__mock.broadcast());
 await marks.first().click({ timeout: 3000 }).catch((e) => console.log("click failed:", e.message.split("\n")[0]));

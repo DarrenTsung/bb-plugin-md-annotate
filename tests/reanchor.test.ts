@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
 import { AnnotationStore, MIGRATIONS } from "../src/store.js";
-import { normalizeNeedle, normalizeWithMap } from "../src/textNormalize.js";
+import {
+  looseNormalizeNeedle,
+  looseNormalizeWithMap,
+  normalizeNeedle,
+  normalizeWithMap,
+} from "../src/textNormalize.js";
 
 const FILE_KEY = "host_1:/work/docs/wrap.md";
 
@@ -36,6 +41,22 @@ describe("normalizeWithMap", () => {
   });
 });
 
+describe("looseNormalize", () => {
+  it("drops emphasis markers and folds curly quotes", () => {
+    const raw = 'a *renderer behaviour* or "so it goes"';
+    const rendered = "a renderer behaviour or “so it goes”";
+    expect(looseNormalizeNeedle(raw)).toBe(looseNormalizeNeedle(rendered));
+  });
+
+  it("maps a rendered needle back to exact raw offsets", () => {
+    const raw = "one *two* three";
+    const { text, map } = looseNormalizeWithMap(raw);
+    const idx = text.indexOf("two three");
+    expect(raw.slice(map[idx], map[idx + "two three".length - 1] + 1)).toBe("two* three");
+    expect(raw[map[idx]]).toBe("t");
+  });
+});
+
 describe("reanchor with soft-wrapped selections", () => {
   it("heals a DOM-captured selection that never byte-matched the raw file", () => {
     const store = makeStore();
@@ -63,6 +84,34 @@ describe("reanchor with soft-wrapped selections", () => {
     // And it stays anchored on a second pass with no changes.
     store.reanchor(FILE_KEY, DOC);
     expect(store.getAnnotation(FILE_KEY, a.id)!.stale).toBe(false);
+  });
+
+  it("heals a rendered-text capture across italics and typographer quotes", () => {
+    const store = makeStore();
+    const doc = `# Doc
+
+Most rows are fine — documentation, not defects. The set whose lever is
+a *renderer behaviour*, because those are the ones
+"the engine could be made more intuitive" actually moves.
+`;
+    // What the DOM capture yields: markers consumed, curly quotes.
+    const domText =
+      "defects. The set whose lever is\na renderer behaviour, because those are the ones\n“the engine could be made more intuitive” actually moves.";
+    const a = store.create(FILE_KEY, "docs/wrap.md", {
+      selectedText: domText,
+      startOffset: doc.indexOf("defects."),
+      endOffset: doc.indexOf("actually moves.") + "actually moves.".length,
+      contextBefore: "documentation, not ",
+      contextAfter: "\n",
+      commentText: "test",
+      kind: "comment",
+    });
+    store.reanchor(FILE_KEY, doc);
+    const after = store.getAnnotation(FILE_KEY, a.id)!;
+    expect(after.stale).toBe(false);
+    expect(doc.slice(after.startOffset, after.endOffset)).toBe(after.selectedText);
+    expect(after.selectedText.startsWith("defects.")).toBe(true);
+    expect(after.selectedText.endsWith("actually moves.")).toBe(true);
   });
 
   it("still marks truly deleted text stale", () => {

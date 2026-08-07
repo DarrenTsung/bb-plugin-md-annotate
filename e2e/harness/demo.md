@@ -77,3 +77,12 @@ game enters its final round.
   or does it need an example?
 - Is the card list too long for a first draft?
 - What should the game be called?
+
+## Retro notes (imported)
+
+- **200 rows: 112 Architecture, 45 Platform, 30 Tooling, 13 API.** Platform rows
+  are browser/CSS/Rust facts the engine absorbs — not removable. Most Architecture
+  rows are deliberate design trades (flat scene, client measures, server-authoritative
+  diffs) — documentation, not defects. The interesting set is the ones whose lever is
+  a *renderer behaviour* or an *unbuilt named lever*, because those are the ones
+  "the engine could be made more intuitive" actually moves.

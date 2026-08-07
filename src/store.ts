@@ -9,7 +9,12 @@
  */
 import type { Database } from "better-sqlite3";
 import { randomUUID } from "node:crypto";
-import { normalizeNeedle, normalizeWithMap } from "./textNormalize.js";
+import {
+  looseNormalizeNeedle,
+  looseNormalizeWithMap,
+  normalizeNeedle,
+  normalizeWithMap,
+} from "./textNormalize.js";
 import type {
   Annotation,
   Comment,
@@ -368,6 +373,26 @@ export class AnnotationStore {
             candidates.push({
               start: norm.map[idx],
               end: norm.map[idx + needle.length - 1] + 1,
+            });
+            from = idx + 1;
+          }
+        }
+      }
+
+      // Loose tier: the stored text may carry the renderer's transforms
+      // (emphasis markers gone, curly quotes) while the raw has the markdown
+      // syntax — drop the markers and fold the quotes on both sides.
+      if (candidates.length === 0) {
+        const needle = looseNormalizeNeedle(selectedText);
+        if (needle.length > 0) {
+          const loose = looseNormalizeWithMap(newContent);
+          let from = 0;
+          while (true) {
+            const idx = loose.text.indexOf(needle, from);
+            if (idx === -1) break;
+            candidates.push({
+              start: loose.map[idx],
+              end: loose.map[idx + needle.length - 1] + 1,
             });
             from = idx + 1;
           }
