@@ -171,6 +171,10 @@ const callLog: Array<{ method: string; args: any }> = [];
 const rpc = {
   async call(method: string, args: any): Promise<any> {
     callLog.push({ method, args });
+    // Simulated server latency, settable from the test script — how the
+    // optimistic-create path gets exercised.
+    const delay = (window as any).__mock?.delayMs ?? 0;
+    if (delay > 0) await new Promise((r) => setTimeout(r, delay));
     switch (method) {
       case "loadFile":
         return state();
@@ -231,6 +235,7 @@ export function useRpc() {
 (window as any).__mock = {
   callLog,
   annotations,
+  delayMs: 0,
   broadcast() {
     for (const cb of realtimeSubs) cb({ fileKey: "mock:/demo.md" });
   },

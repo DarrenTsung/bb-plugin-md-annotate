@@ -488,6 +488,65 @@ await checkNoOverlap("final layout");
   await checkNoOverlap("layout after bulk delete");
 }
 
+// 14. Optimistic create: with server latency, the card and mark appear the
+// moment the popover submits, no focused mode is entered, and the card
+// reconciles to the server's row once it answers.
+{
+  await page.evaluate(() => {
+    window.__mock.delayMs = 700;
+    document.querySelector(".annotate-scroll").scrollTo(0, 0);
+  });
+  await page.waitForTimeout(300);
+  const beforeCards = (await cardBoxes()).length;
+  const distinctMarkIds = () =>
+    page.evaluate(
+      () =>
+        new Set(
+          [...document.querySelectorAll("mark.annotation-highlight[data-annotation-id]")].map(
+            (m) => m.getAttribute("data-annotation-id"),
+          ),
+        ).size,
+    );
+  const beforeMarks = await distinctMarkIds();
+  const para = page.locator(".md-doc p").nth(1);
+  const b = await para.boundingBox();
+  await page.mouse.move(b.x + 10, b.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 140, b.y + 8, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForSelector(".annotation-popover");
+  await page.locator(".annotation-textarea").fill("optimistic test comment");
+  await page.locator(".annotation-popover .btn-primary").click();
+  await page.waitForTimeout(250); // well inside the 700ms latency
+  const boxes = await cardBoxes();
+  const optimisticCard = await page
+    .locator(".comment-card", { hasText: "optimistic test comment" })
+    .count();
+  const backgrounded = await page.locator(".comment-card.backgrounded").count();
+  const popoverGone = (await page.locator(".annotation-popover").count()) === 0;
+  check(
+    boxes.length === beforeCards + 1 && optimisticCard === 1 && backgrounded === 0 && popoverGone,
+    "comment appears optimistically without focused mode",
+    `cards=${boxes.length}/${beforeCards + 1} card=${optimisticCard} backgrounded=${backgrounded} popoverGone=${popoverGone}`,
+  );
+  await page.waitForTimeout(2000); // create latency + reload latency
+  const settled = await cardBoxes();
+  const stillOne = await page
+    .locator(".comment-card", { hasText: "optimistic test comment" })
+    .count();
+  const optimisticIds = await page.locator('.comment-card[data-thread-id^="optimistic-"]').count();
+  const marksNow = await distinctMarkIds();
+  check(
+    settled.length === beforeCards + 1 && stillOne === 1 && optimisticIds === 0 && marksNow === beforeMarks + 1,
+    "optimistic card reconciles to the server row",
+    `cards=${settled.length} card=${stillOne} optimistic=${optimisticIds} marks=${marksNow}/${beforeMarks + 1}`,
+  );
+  await page.evaluate(() => {
+    window.__mock.delayMs = 0;
+  });
+  await checkNoOverlap("layout after optimistic create");
+}
+
 await page.screenshot({ path: fileURLToPath(new URL("./repro-final.png", import.meta.url)), fullPage: false });
 await browser.close();
 server.close();

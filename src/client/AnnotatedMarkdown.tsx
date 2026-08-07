@@ -877,26 +877,64 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   const createAnnotation = useCallback(
     async (text: string) => {
       if (!selection) return false;
+      const offset = selection.offset;
+      // Optimistic: the mark and its card appear the moment the popover
+      // closes; the reload after the server answers swaps in the real row.
+      // No focused mode — the agent isn't going to reply instantly, so
+      // fading every other card out just reads as something going wrong.
+      const tempId = `optimistic-${Date.now()}`;
+      const nowIso = new Date().toISOString();
+      const temp: Annotation = {
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        id: tempId,
+        fileKey: fileKeyRef.current ?? "",
+        filePath: path,
+        selectedText: offset.selectedText,
+        startOffset: offset.startOffset,
+        endOffset: offset.endOffset,
+        contextBefore: offset.contextBefore,
+        contextAfter: offset.contextAfter,
+        status: "open",
+        stale: false,
+        working: false,
+        comments: [
+          {
+            id: `${tempId}-comment`,
+            author: "user",
+            text,
+            kind: "comment",
+            createdAt: nowIso,
+          },
+        ],
+      };
+      clearSelection();
+      setState((s) => (s ? { ...s, annotations: [...(s.annotations ?? []), temp] } : s));
       setBusy(true);
       try {
         const res = await rpc.call("createAnnotation", {
           path,
           source: sourceMemo,
-          selectedText: selection.offset.selectedText,
-          startOffset: selection.offset.startOffset,
-          endOffset: selection.offset.endOffset,
-          contextBefore: selection.offset.contextBefore,
-          contextAfter: selection.offset.contextAfter,
+          selectedText: offset.selectedText,
+          startOffset: offset.startOffset,
+          endOffset: offset.endOffset,
+          contextBefore: offset.contextBefore,
+          contextAfter: offset.contextAfter,
           commentText: text,
           kind: "comment",
         });
         if (!res.ok) {
           toast.error(res.error ?? "Failed to create annotation");
+          setState((s) =>
+            s ? { ...s, annotations: (s.annotations ?? []).filter((a) => a.id !== tempId) } : s,
+          );
           return false;
         }
-        clearSelection();
-        setActiveId(res.annotation!.id);
         await load();
+        // If the optimistic card got clicked before the real row arrived,
+        // its id no longer exists — a dangling activeId would background
+        // every card.
+        setActiveId((cur) => (cur === tempId ? null : cur));
         return true;
       } finally {
         setBusy(false);
