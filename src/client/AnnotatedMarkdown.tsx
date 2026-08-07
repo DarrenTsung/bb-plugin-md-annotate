@@ -471,6 +471,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   const [busy, setBusy] = useState(false);
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const docRef = useRef<HTMLDivElement>(null);
   // The comment margin: cards are absolutely positioned inside it, level with
@@ -539,11 +540,62 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     window.addEventListener("resize", schedule);
     const ro = new ResizeObserver(schedule);
     ro.observe(document.documentElement);
+    // Observing the root itself is what catches the doc content arriving
+    // inside a fixed-size pane: the pane never resizes, the root does.
+    ro.observe(root);
     if (root.parentElement) ro.observe(root.parentElement);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", schedule);
       ro.disconnect();
+    };
+  }, []);
+
+  // Floating header: if a host ancestor scrolls the panel anyway, translate
+  // the header down so it keeps to the top of the visible region — the CSS
+  // transition makes it glide into place as the scroll settles.
+  useEffect(() => {
+    const root = rootRef.current;
+    const header = headerRef.current;
+    if (!root || !header) return;
+    let raf = 0;
+    const hostOf = (el: Element): Element | null => {
+      if (el.parentElement) return el.parentElement;
+      const r = el.getRootNode();
+      return r instanceof ShadowRoot ? r.host : null;
+    };
+    const findScroller = (): Element | null => {
+      for (let el = hostOf(root); el; el = hostOf(el)) {
+        const cs = getComputedStyle(el);
+        if (/(auto|scroll|overlay)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1) {
+          return el;
+        }
+      }
+      return null;
+    };
+    const apply = () => {
+      const scroller = findScroller();
+      const pinTop = scroller ? scroller.getBoundingClientRect().top : 0;
+      const rootRect = root.getBoundingClientRect();
+      const maxDown = Math.max(0, rootRect.height - header.offsetHeight);
+      const offset = Math.min(Math.max(0, pinTop - rootRect.top), maxDown);
+      header.style.transform = offset > 0.5 ? `translateY(${offset}px)` : "";
+    };
+    const schedule = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(apply);
+    };
+    // Scroll doesn't bubble but does capture; wheel is composed, so it also
+    // covers scrolling ancestors on the far side of a shadow boundary.
+    window.addEventListener("scroll", schedule, true);
+    window.addEventListener("wheel", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    schedule();
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", schedule, true);
+      window.removeEventListener("wheel", schedule);
+      window.removeEventListener("resize", schedule);
     };
   }, []);
 
@@ -922,7 +974,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
 
   return (
     <div className="annotate-root" ref={rootRef}>
-      <div className="annotate-header">
+      <div className="annotate-header" ref={headerRef}>
         <div className="annotate-file">
           <span className="annotate-filename" title={state?.absolutePath}>
             {state?.displayPath ?? path}

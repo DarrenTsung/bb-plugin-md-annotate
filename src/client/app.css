@@ -36,13 +36,14 @@
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   flex: none;
-  /* The host's file-opener pane may scroll the whole plugin (its height is
-   * not always constrained, so .annotate-scroll never engages). Sticky pins
-   * the header against whichever ancestor actually scrolls. */
-  position: sticky;
-  top: 0;
+  /* If a host ancestor scrolls the panel anyway, a JS effect translates the
+   * header down to keep it at the top of the visible region; the transition
+   * makes it glide as it catches up with the scroll. */
+  position: relative;
   z-index: 30;
   background: var(--ma-bg);
+  transition: transform 0.18s ease-out;
+  will-change: transform;
 }
 
 .annotate-file {

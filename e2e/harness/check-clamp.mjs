@@ -71,6 +71,61 @@ const headerTop = await page.evaluate(
 );
 console.log(headerTop >= -1 && headerTop < 60 ? "PASS header stays put" : `FAIL header at ${headerTop}`);
 
+// Scenario 2: the host pane scrolls the panel no matter what (short
+// fixed-height scrollable wrapper). The header must float down to stay at
+// the top of the visible region.
+await page.evaluate(() => {
+  // parent(400px, scrollable) > wrapper(auto height) > root: the wrapper
+  // breaks height:100%, so the pane scrolls the panel — bb's failure mode.
+  const rootEl = document.querySelector(".annotate-root");
+  const parent = rootEl.parentElement;
+  parent.style.height = "400px";
+  parent.style.maxHeight = "400px";
+  parent.style.overflowY = "auto";
+  const wrapper = document.createElement("div");
+  wrapper.id = "host-wrapper";
+  parent.appendChild(wrapper);
+  wrapper.appendChild(rootEl);
+});
+await page.waitForTimeout(400);
+console.log(
+  "debug:",
+  JSON.stringify(
+    await page.evaluate(() => {
+      const rootEl = document.querySelector(".annotate-root");
+      const parent = document.getElementById("host-wrapper").parentElement;
+      return {
+        parentTag: parent.tagName + "#" + parent.id,
+        parentClient: parent.clientHeight,
+        parentScroll: parent.scrollHeight,
+        rootH: Math.round(rootEl.getBoundingClientRect().height),
+        rootInline: rootEl.style.height,
+        wrapperH: document.getElementById("host-wrapper").clientHeight,
+      };
+    }),
+  ),
+);
+await page.evaluate(() => {
+  const parent = document.getElementById("host-wrapper").parentElement;
+  parent.scrollTop = 180;
+});
+await page.waitForTimeout(500); // let the transform transition settle
+const float = await page.evaluate(() => {
+  const parent = document.getElementById("host-wrapper").parentElement;
+  const header = document.querySelector(".annotate-header");
+  return {
+    parentTop: parent.getBoundingClientRect().top,
+    headerTop: header.getBoundingClientRect().top,
+    scrolled: parent.scrollTop,
+  };
+});
+const floatOk = float.scrolled > 100 && Math.abs(float.headerTop - float.parentTop) < 3;
+console.log(
+  floatOk
+    ? "PASS header floats to the top of a scrolling host pane"
+    : `FAIL float ${JSON.stringify(float)}`,
+);
+
 await browser.close();
 server.close();
-process.exit(ok ? 0 : 1);
+process.exit(ok && floatOk ? 0 : 1);
