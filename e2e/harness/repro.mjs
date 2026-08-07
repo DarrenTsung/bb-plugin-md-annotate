@@ -41,6 +41,19 @@ async function report(label) {
   console.log(`${ok ? "PASS" : "FAIL"} ${label}: ${n}/${initial} marks`);
 }
 
+// 0. Lists keep their markers despite the host's Tailwind-style reset
+// (the harness page sets `ul, ol { list-style: none }` like the bb host).
+{
+  const styles = await page.evaluate(() => ({
+    ul: getComputedStyle(document.querySelector(".md-doc ul li")).listStyleType,
+    ol: getComputedStyle(document.querySelector(".md-doc ol li")).listStyleType,
+    pad: getComputedStyle(document.querySelector(".md-doc ul")).paddingLeft,
+  }));
+  const ok = styles.ul === "disc" && styles.ol === "decimal" && parseFloat(styles.pad) > 0;
+  if (!ok) failed = true;
+  console.log(`${ok ? "PASS" : "FAIL"} list markers survive host reset (ul=${styles.ul} ol=${styles.ol} pad=${styles.pad})`);
+}
+
 // 1. Plain click on a highlight.
 await marks.first().click();
 await report("after click on mark");

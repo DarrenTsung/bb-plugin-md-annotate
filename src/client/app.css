@@ -119,7 +119,13 @@
 .md-doc h3 { font-size: 1.2em; }
 .md-doc h4 { font-size: 1.05em; }
 .md-doc p { margin: 0.6em 0; }
+/* The host page's Tailwind preflight sets list-style: none on every list,
+   so the marker style must be restated, not just the indent. */
 .md-doc ul, .md-doc ol { margin: 0.6em 0; padding-left: 1.6em; }
+.md-doc ul { list-style: disc outside; }
+.md-doc ol { list-style: decimal outside; }
+.md-doc ul ul { list-style-type: circle; }
+.md-doc ul ul ul { list-style-type: square; }
 .md-doc li { margin: 0.2em 0; }
 .md-doc li.task-list-item { list-style: none; margin-left: -1.4em; }
 .md-doc li.task-list-item input { margin-right: 0.4em; }

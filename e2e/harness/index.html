@@ -15,6 +15,9 @@
         --card: #fff;
         --destructive: #c4232b;
       }
+      /* The bb host page ships Tailwind preflight; mirror the resets that
+         have bitten the plugin so the harness catches regressions. */
+      ul, ol { list-style: none; margin: 0; padding: 0; }
       html, body, #root { height: 100%; margin: 0; }
       body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
     </style>
