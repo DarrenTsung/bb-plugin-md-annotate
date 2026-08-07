@@ -489,6 +489,12 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   // Bumped whenever a card's rendered size changes (reply form animating in,
   // fonts landing) — heights measured mid-animation would leave overlaps.
   const [measureNonce, setMeasureNonce] = useState(0);
+  // Keys that have held their measured top for at least one frame. Transitions
+  // start from the *after-change* style, so a card given `top` and `.placed`
+  // in the same commit would still animate top from 0 — the fly-in. Instead a
+  // card is positioned while hidden, and revealed (with transitions) a frame
+  // later.
+  const [placedKeys, setPlacedKeys] = useState<ReadonlySet<string>>(new Set());
   const fileKeyRef = useRef<string | null>(null);
 
   const sourceMemo = useMemo(
@@ -783,6 +789,14 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     if (!same) setCardTops(next);
     else if (!cardsPlaced) setCardsPlaced(true);
   }, [state, html, activeId, items, cardTops, cardsPlaced, selection, measureNonce]);
+
+  // Promote positioned cards to .placed one frame after their top lands.
+  useEffect(() => {
+    const keys = Object.keys(cardTops);
+    if (keys.length === placedKeys.size && keys.every((k) => placedKeys.has(k))) return;
+    const raf = requestAnimationFrame(() => setPlacedKeys(new Set(keys)));
+    return () => cancelAnimationFrame(raf);
+  }, [cardTops, placedKeys]);
 
   // While a search is being typed, bring the doc to the topmost match so the
   // filtered cards and their text arrive together.
@@ -1144,7 +1158,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
                       if (el) cardRefs.current.set(it.key, el);
                       else cardRefs.current.delete(it.key);
                     }}
-                    className={`comment-card${isActive ? " active" : ""}${activeId && !isActive ? " backgrounded" : ""}${single.id === hoverKey && !isActive ? " hovered" : ""}${cardsPlaced && cardTops[it.key] !== undefined ? " placed" : ""}`}
+                    className={`comment-card${isActive ? " active" : ""}${activeId && !isActive ? " backgrounded" : ""}${single.id === hoverKey && !isActive ? " hovered" : ""}${cardsPlaced && placedKeys.has(it.key) ? " placed" : ""}`}
                     onMouseEnter={() => setCardHoverKey(single.id)}
                     onMouseLeave={() => setCardHoverKey((cur) => (cur === single.id ? null : cur))}
                     style={

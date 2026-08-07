@@ -517,7 +517,28 @@ await checkNoOverlap("final layout");
   await page.waitForSelector(".annotation-popover");
   await page.locator(".annotation-textarea").fill("optimistic test comment");
   await page.locator(".annotation-popover .btn-primary").click();
-  await page.waitForTimeout(250); // well inside the 700ms latency
+  // No fly-in: once visible, the card must already sit at its final spot.
+  const cardTopNow = () =>
+    page.evaluate(() => {
+      for (const el of document.querySelectorAll(".comment-card")) {
+        if (
+          el.textContent.includes("optimistic test comment") &&
+          getComputedStyle(el).visibility !== "hidden"
+        ) {
+          return el.getBoundingClientRect().top;
+        }
+      }
+      return null;
+    });
+  await page.waitForTimeout(120);
+  const earlyTop = await cardTopNow();
+  await page.waitForTimeout(130); // 250ms total, well inside the 700ms latency
+  const settledTop = await cardTopNow();
+  check(
+    earlyTop !== null && settledTop !== null && Math.abs(earlyTop - settledTop) < 40,
+    "optimistic card appears at its final position (no fly-in)",
+    `early=${earlyTop} settled=${settledTop}`,
+  );
   const boxes = await cardBoxes();
   const optimisticCard = await page
     .locator(".comment-card", { hasText: "optimistic test comment" })

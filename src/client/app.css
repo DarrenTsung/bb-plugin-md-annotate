@@ -448,9 +448,14 @@ mark.pending-highlight {
   right: 16px;
   z-index: 1;
 }
-/* Applied on the render that first places a card (top measured), so a
-   late-arriving card never transitions top from 0 — it fades in where it
-   lands via the animation, and only later repositions glide. */
+/* A card is positioned while hidden, then promoted to .placed one frame
+   later — transitions start from the after-change style, so enabling them in
+   the same commit as the first top would still animate it in from 0. The
+   promotion reveals the card with a fade at its final spot; only later
+   repositions glide. */
+.comment-card:not(.placed) {
+  visibility: hidden;
+}
 .comment-card.placed {
   transition: top 0.25s ease, opacity 0.2s ease, visibility 0.2s;
   animation: card-fade-in 0.2s ease;
