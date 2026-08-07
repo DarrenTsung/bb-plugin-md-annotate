@@ -318,6 +318,30 @@ await reportMarks("after click on plain text");
   await page.locator(".annotate-search").fill("clam");
   await page.waitForTimeout(500);
 
+  // The highlight must survive the re-renders that hover and click cause —
+  // ranges die with replaced text nodes unless re-registered every render.
+  const card = page.locator(`.comment-card[data-thread-id="${ids.clamToken}"]`);
+  await card.hover();
+  await page.waitForTimeout(200);
+  const hitsHover = await page.evaluate(() => CSS.highlights?.get("annotate-search")?.size ?? -1);
+  await card.click();
+  await page.waitForTimeout(300);
+  const hitsActive = await page.evaluate(() => CSS.highlights?.get("annotate-search")?.size ?? -1);
+  const liveRanges = await page.evaluate(() => {
+    const h = CSS.highlights?.get("annotate-search");
+    if (!h) return 0;
+    let live = 0;
+    for (const r of h) if (r.startContainer.isConnected) live++;
+    return live;
+  });
+  check(
+    hitsHover >= 1 && hitsActive >= 1 && liveRanges >= 1,
+    "highlight survives hover and click re-renders",
+    `hover=${hitsHover} active=${hitsActive} live=${liveRanges}`,
+  );
+  await card.click(); // toggle the activation back off
+  await page.waitForTimeout(300);
+
   await page.locator(".annotate-search").fill("xyzzy-no-match");
   await page.waitForTimeout(300);
   const none = await cardBoxes();

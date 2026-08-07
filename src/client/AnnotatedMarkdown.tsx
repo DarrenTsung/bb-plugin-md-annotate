@@ -804,7 +804,11 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
 
   // Paint the query inside the visible cards with the CSS Custom Highlight
   // API — ranges over live text nodes, so React's DOM is never touched.
-  useEffect(() => {
+  // No dependency array: any re-render (hover echo, activation, layout) can
+  // replace the cards' text nodes, and ranges die with their nodes, so the
+  // registration must follow every render — before paint, or the frame
+  // between render and re-registration flashes unhighlighted.
+  useLayoutEffect(() => {
     const highlights = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights;
     const HighlightCtor = (globalThis as Record<string, unknown>).Highlight as
       | (new (...ranges: Range[]) => unknown)
@@ -829,7 +833,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     return () => {
       highlights.delete("annotate-search");
     };
-  }, [query, items, state, activeId, cardsPlaced, measureNonce]);
+  });
 
   // Clicking a highlight focuses its thread in the sidebar; clicking plain
   // markdown (not a highlight) unselects whatever thread is active.
