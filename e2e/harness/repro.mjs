@@ -213,6 +213,37 @@ await report("after click while selection open");
   );
 }
 
+// 11. Host-scrolled panel + activation that itself scrolls: clicking a thread
+// in the sidebar list smooth-scrolls the window to its highlight
+// (flashHighlight). The focused card must be placed against the *post-scroll*
+// view, not where the view was when the click landed.
+{
+  await page.locator(".sidebar-back").click(); // back to list mode
+  await page.waitForTimeout(200);
+  // The demo doc fits in one viewport, so push the highlights below the fold
+  // to force the activation scroll.
+  await page.evaluate(() => {
+    const spacer = document.createElement("div");
+    spacer.style.height = "1200px";
+    document.querySelector(".md-doc").prepend(spacer);
+  });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(200);
+  // Activate a thread from the list; its highlight is now ~1.5 viewports down.
+  await page.locator('.annotation-sidebar [data-thread-id="ann-1"]').click();
+  // Let the smooth scroll run and the placement settle.
+  await page.waitForTimeout(1400);
+  const { offsetInView, scrollY } = await page.evaluate(() => ({
+    offsetInView: document.querySelector(".annotation-sidebar-float")?.getBoundingClientRect().top ?? -999,
+    scrollY: window.scrollY,
+  }));
+  const ok = scrollY > 0 && offsetInView >= -4 && offsetInView < 80;
+  if (!ok) failed = true;
+  console.log(
+    `${ok ? "PASS" : "FAIL"} focused card placed after activation scroll (scrollY=${Math.round(scrollY)}, offsetInView=${Math.round(offsetInView)})`,
+  );
+}
+
 await page.screenshot({ path: fileURLToPath(new URL("./repro-final.png", import.meta.url)), fullPage: false });
 await browser.close();
 server.close();

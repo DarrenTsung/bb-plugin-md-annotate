@@ -536,21 +536,50 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   // view*. When the column itself scrolls, that's its top (reset the scroll);
   // when a host container scrolls the whole panel (so the column's top is
   // off-screen above), push the card down to the visible top instead.
+  //
+  // Activation usually also smooth-scrolls the doc to the highlight
+  // (flashHighlight), and when the *host* is what scrolls, the view the card
+  // should sit at the top of is the post-scroll one — so keep recomputing
+  // until the geometry stops moving rather than measuring once.
   useLayoutEffect(() => {
     if (!activeId) return;
     const sidebar = sidebarRef.current;
     if (!sidebar) return;
     sidebar.scrollTo({ top: 0 });
-    const sidebarTop = sidebar.getBoundingClientRect().top;
-    let visibleTop = 0; // window viewport fallback
-    for (let a = sidebar.parentElement; a; a = a.parentElement) {
-      const s = getComputedStyle(a);
-      if (/(auto|scroll|overlay)/.test(s.overflowY) && a.scrollHeight > a.clientHeight) {
-        visibleTop = a.getBoundingClientRect().top;
-        break;
+    const compute = () => {
+      const sidebarTop = sidebar.getBoundingClientRect().top;
+      let visibleTop = 0; // window viewport fallback
+      for (let a = sidebar.parentElement; a; a = a.parentElement) {
+        const s = getComputedStyle(a);
+        if (/(auto|scroll|overlay)/.test(s.overflowY) && a.scrollHeight > a.clientHeight) {
+          visibleTop = a.getBoundingClientRect().top;
+          break;
+        }
       }
-    }
-    setFloatTop(Math.max(0, visibleTop - sidebarTop));
+      setFloatTop(Math.max(0, visibleTop - sidebarTop));
+    };
+    compute();
+    let lastTop = sidebar.getBoundingClientRect().top;
+    let stillFrames = 0;
+    let raf = 0;
+    const started = performance.now();
+    const tick = () => {
+      const top = sidebar.getBoundingClientRect().top;
+      if (top === lastTop) {
+        stillFrames++;
+      } else {
+        stillFrames = 0;
+        lastTop = top;
+        compute();
+      }
+      if (stillFrames < 5 && performance.now() - started < 1500) {
+        raf = requestAnimationFrame(tick);
+      } else {
+        compute();
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
   }, [activeId]);
 
   // Clicking a highlight focuses its thread in the sidebar; clicking plain
