@@ -839,7 +839,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
         {resolvedCount > 0 && (
           <button
             type="button"
-            className="btn btn-secondary btn-sm delete-resolved-btn"
+            className="btn btn-sm delete-resolved-btn"
             disabled={busy}
             onClick={() => void deleteResolved()}
           >
