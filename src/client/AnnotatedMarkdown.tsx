@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { useBbContext, useRealtime, useRpc } from "@bb/plugin-sdk/app";
 import type { PluginFileOpenerProps } from "@bb/plugin-sdk/app";
 import type { rpcContract } from "../../server";
-import type { Annotation, AnnotateSource, CommentKind, FileState } from "../types";
+import type { Annotation, AnnotateSource, FileState } from "../types";
 import { renderMarkdown } from "./markdown.js";
 import { applyHighlights, flashHighlight } from "./highlight.js";
 import { useTextSelection } from "./useTextSelection.js";
@@ -16,6 +16,16 @@ function sourceKey(source: AnnotateSource): string {
   return JSON.stringify(source);
 }
 
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** The submit shortcut, shown inside the Comment buttons. */
+const SubmitKeys = () => (
+  <span className="btn-kbd" aria-label={IS_MAC ? "Command Enter" : "Control Enter"}>
+    <kbd>{IS_MAC ? "⌘" : "Ctrl"}</kbd>
+    <kbd>↵</kbd>
+  </span>
+);
+
 // ---------------------------------------------------------------------------
 // Selection popover
 // ---------------------------------------------------------------------------
@@ -27,7 +37,7 @@ function SelectionPopover(props: {
   selectionLeft: number;
   selectedText: string;
   scrollRef: React.RefObject<HTMLElement | null>;
-  onSubmit: (text: string, kind: CommentKind) => Promise<boolean>;
+  onSubmit: (text: string) => Promise<boolean>;
   onCancel: () => void;
   busy: boolean;
 }) {
@@ -92,7 +102,7 @@ function SelectionPopover(props: {
         onKeyDown={(e) => {
           if (e.key === "Escape") onCancel();
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && text.trim()) {
-            void onSubmit(text, "comment");
+            void onSubmit(text);
           }
         }}
       />
@@ -102,20 +112,12 @@ function SelectionPopover(props: {
         </button>
         <button
           type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={busy || !text.trim()}
-          title="Ask the agent to clarify without modifying the document"
-          onClick={() => void onSubmit(text, "question")}
-        >
-          Question
-        </button>
-        <button
-          type="button"
           className="btn btn-primary btn-sm"
           disabled={busy || !text.trim()}
-          onClick={() => void onSubmit(text, "comment")}
+          onClick={() => void onSubmit(text)}
         >
           {busy ? "Sending…" : "Comment"}
+          {!busy && <SubmitKeys />}
         </button>
       </div>
     </div>
@@ -193,7 +195,7 @@ const CheckIcon = (props: { size?: number; className?: string }) => (
 );
 
 function ReplyForm(props: {
-  onSubmit: (text: string, kind: CommentKind) => void;
+  onSubmit: (text: string) => void;
   busy: boolean;
   autoFocus?: boolean;
 }) {
@@ -209,9 +211,9 @@ function ReplyForm(props: {
     textareaRef.current?.focus();
   }, [autoFocus]);
 
-  const submit = (kind: CommentKind) => {
+  const submit = () => {
     if (!text.trim() || busy) return;
-    onSubmit(text.trim(), kind);
+    onSubmit(text.trim());
     setText("");
   };
 
@@ -221,7 +223,7 @@ function ReplyForm(props: {
       onSubmit={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        submit("comment");
+        submit();
       }}
       onClick={(e) => e.stopPropagation()}
     >
@@ -235,22 +237,14 @@ function ReplyForm(props: {
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
-            submit("comment");
+            submit();
           }
         }}
       />
       <div className="comment-form-actions">
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={busy || !text.trim()}
-          onClick={() => submit("question")}
-          title="Ask the agent to clarify without modifying the document"
-        >
-          Question
-        </button>
         <button type="submit" className="btn btn-primary btn-sm" disabled={busy || !text.trim()}>
           Comment
+          <SubmitKeys />
         </button>
       </div>
     </form>
@@ -265,7 +259,7 @@ function SidebarItem(props: {
   onQuoteClick: () => void;
   onResolveToggle: (a: Annotation, resolved: boolean) => void;
   onDelete: (a: Annotation) => void;
-  onReply: (a: Annotation, text: string, kind: CommentKind) => Promise<boolean>;
+  onReply: (a: Annotation, text: string) => Promise<boolean>;
   busy: boolean;
 }) {
   const {
@@ -377,14 +371,6 @@ function SidebarItem(props: {
           >
             <div className="comment-header">
               <span className="comment-author">{c.author === "agent" ? "Agent" : "You"}</span>
-              {c.author === "user" && c.kind === "question" && (
-                <span
-                  className="comment-kind-badge"
-                  title="Question — the agent will reply without editing the document"
-                >
-                  Question
-                </span>
-              )}
               <span className="comment-time">{formatTime(c.createdAt)}</span>
               {index === 0 && a.working && (
                 <span className="working-dot" title="The agent is working on this" />
@@ -424,10 +410,7 @@ function SidebarItem(props: {
 
       {active && (
         <div className="thread-actions">
-          <ReplyForm
-            busy={busy}
-            onSubmit={(text, kind) => void onReply(a, text, kind)}
-          />
+          <ReplyForm busy={busy} onSubmit={(text) => void onReply(a, text)} />
         </div>
       )}
     </div>
@@ -591,7 +574,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     return () => el.removeEventListener("click", onClick);
   }, [html]);
   const createAnnotation = useCallback(
-    async (text: string, kind: CommentKind) => {
+    async (text: string) => {
       if (!selection) return false;
       setBusy(true);
       try {
@@ -604,7 +587,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
           contextBefore: selection.offset.contextBefore,
           contextAfter: selection.offset.contextAfter,
           commentText: text,
-          kind,
+          kind: "comment",
         });
         if (!res.ok) {
           toast.error(res.error ?? "Failed to create annotation");
@@ -622,7 +605,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   );
 
   const addComment = useCallback(
-    async (a: Annotation, text: string, kind: CommentKind) => {
+    async (a: Annotation, text: string) => {
       setBusy(true);
       try {
         const res = await rpc.call("addComment", {
@@ -630,7 +613,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
           source: sourceMemo,
           annotationId: a.id,
           text,
-          kind,
+          kind: "comment",
         });
         if (!res.ok) toast.error(res.error ?? "Failed to add comment");
         await load();

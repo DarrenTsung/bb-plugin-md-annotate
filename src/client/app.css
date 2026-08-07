@@ -348,6 +348,22 @@ mark.pending-highlight {
 }
 .btn-sm { padding: 4px 10px; font-size: 11.5px; }
 
+/* Submit-shortcut hint (⌘ ↵) inside the Comment buttons. */
+.btn-kbd {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: 2px;
+}
+.btn-kbd kbd {
+  font-family: inherit;
+  font-size: 9.5px;
+  line-height: 1;
+  padding: 2px 3px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
 /* ---- sidebar ------------------------------------------------------------- */
 
 .annotation-sidebar {
@@ -619,17 +635,6 @@ mark.pending-highlight {
 .comment-time {
   font-size: 10px;
   color: var(--ma-text-muted);
-}
-
-.comment-kind-badge {
-  font-size: 9px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 1px 5px;
-  border-radius: 3px;
-  background: rgba(99, 102, 241, 0.12);
-  color: #6366f1;
 }
 
 .comment-text {
