@@ -32,13 +32,64 @@ await marks.first().waitFor({ timeout: 5000 });
 const initial = await markCount();
 console.log("initial marks:", initial);
 
+// Ids by content, so checks don't depend on uid ordering.
+const ids = await page.evaluate(() => {
+  const find = (frag) =>
+    window.__mock.annotations.find((a) => a.selectedText.includes(frag))?.id;
+  return {
+    sabotage: find("Sabotage"),
+    tideTurns: find("tide turns"),
+    resolved: find("boardwalk is shared"),
+    softWrap: find("most stalls"),
+    longThread: find("refresh the tide pool"),
+    lost: find("deleted from the doc"),
+  };
+});
+
 let failed = false;
-async function report(label) {
+function check(ok, label, detail = "") {
+  if (!ok) failed = true;
+  console.log(`${ok ? "PASS" : "FAIL"} ${label}${detail ? ` (${detail})` : ""}`);
+}
+async function reportMarks(label) {
   await page.waitForTimeout(400);
   const n = await markCount();
-  const ok = n === initial;
-  if (!ok) failed = true;
-  console.log(`${ok ? "PASS" : "FAIL"} ${label}: ${n}/${initial} marks`);
+  check(n === initial, `${label}: ${n}/${initial} marks`);
+}
+
+// Geometry of every placed (visible) card, in page coordinates.
+async function cardBoxes() {
+  return page.$$eval(".comment-card", (els) =>
+    els
+      .filter((e) => e.style.visibility !== "hidden")
+      .map((e) => {
+        const r = e.getBoundingClientRect();
+        return { id: e.dataset.threadId, top: r.top, bottom: r.bottom };
+      }),
+  );
+}
+
+async function checkNoOverlap(label) {
+  const boxes = (await cardBoxes()).sort((a, b) => a.top - b.top);
+  let ok = boxes.length > 0;
+  for (let i = 1; i < boxes.length; i++) {
+    if (boxes[i].top < boxes[i - 1].bottom - 1) ok = false;
+  }
+  check(ok, `${label}: ${boxes.length} cards, no overlaps`);
+}
+
+async function markTopOf(id) {
+  return page.evaluate((annId) => {
+    const m = document.querySelector(`mark.annotation-highlight[data-annotation-id="${annId}"]`);
+    return m ? m.getBoundingClientRect().top : null;
+  }, id);
+}
+
+async function checkAligned(label, id) {
+  const markTop = await markTopOf(id);
+  const box = (await cardBoxes()).find((b) => b.id === id);
+  const ok = markTop !== null && box && Math.abs(box.top - markTop) < 8;
+  check(ok, label, `markTop=${Math.round(markTop ?? -1)} cardTop=${Math.round(box?.top ?? -1)}`);
 }
 
 // 0. Lists keep their markers despite the host's Tailwind-style reset
@@ -49,92 +100,119 @@ async function report(label) {
     ol: getComputedStyle(document.querySelector(".md-doc ol li")).listStyleType,
     pad: getComputedStyle(document.querySelector(".md-doc ul")).paddingLeft,
   }));
-  const ok = styles.ul === "disc" && styles.ol === "decimal" && parseFloat(styles.pad) > 0;
-  if (!ok) failed = true;
-  console.log(`${ok ? "PASS" : "FAIL"} list markers survive host reset (ul=${styles.ul} ol=${styles.ol} pad=${styles.pad})`);
-}
-
-// 1. Plain click on a highlight.
-await marks.first().click();
-await report("after click on mark");
-console.log("active sidebar threads:", await page.locator(".comment-thread.active").count());
-
-// Helper: assert focused mode — column shows ONLY the clicked thread,
-// starting at the top of the visible column.
-async function checkFocused(label, markLocator) {
-  const clickedId = await markLocator.getAttribute("data-annotation-id");
-  const focused = await page.locator(".annotation-sidebar.focused").count();
-  const threads = await page.locator(".annotation-sidebar .comment-thread").count();
-  const threadId = await page
-    .locator(".annotation-sidebar [data-thread-id]")
-    .first()
-    .getAttribute("data-thread-id");
-  const markActive = await page
-    .locator(`mark.annotation-highlight.active[data-annotation-id="${clickedId}"]`)
-    .count();
-  const sidebarTop = (await page.locator(".annotation-sidebar").boundingBox())?.y ?? -999;
-  const cardTop = (await page.locator(".annotation-sidebar-float").boundingBox())?.y ?? -999;
-  const atTop = cardTop - sidebarTop >= 0 && cardTop - sidebarTop < 60;
-  const ok = focused === 1 && threads === 1 && threadId === clickedId && markActive === 1 && atTop;
-  if (!ok) failed = true;
-  console.log(
-    `${ok ? "PASS" : "FAIL"} ${label}: focused=${focused} threads=${threads} match=${threadId === clickedId} markActive=${markActive} cardOffset=${Math.round(cardTop - sidebarTop)}`,
+  check(
+    styles.ul === "disc" && styles.ol === "decimal" && parseFloat(styles.pad) > 0,
+    `list markers survive host reset`,
+    `ul=${styles.ul} ol=${styles.ol} pad=${styles.pad}`,
   );
 }
 
-// 1b. Focused mode for an open highlight.
-await checkFocused("focused column on open mark", marks.first());
-
-// 1b''. Back button returns to the full list.
+// 1. All cards floated: every annotation (including the lost-text one) has a
+// visible card, none overlapping, each open card level with its highlight.
 {
-  await page.locator(".sidebar-back").click();
-  await page.waitForTimeout(200);
-  const threads = await page.locator(".annotation-sidebar .comment-thread").count();
-  const ok = threads === 3 && (await page.locator(".annotation-sidebar.focused").count()) === 0;
-  if (!ok) failed = true;
-  console.log(`${ok ? "PASS" : "FAIL"} back to list shows all threads (${threads})`);
+  await page.waitForTimeout(300);
+  const boxes = await cardBoxes();
+  check(boxes.length === 6, `all six cards placed`, `got ${boxes.length}`);
+  await checkNoOverlap("resting layout");
 }
 
-// 1c. Focused mode for a RESOLVED highlight: turns blue + expands.
+// 2. The soft-wrapped stale selection still gets a highlight mark
+// (whitespace-normalized fallback) …
 {
-  const resolvedMark = page.locator("mark.annotation-highlight.resolved").first();
+  const n = await page
+    .locator(`mark.annotation-highlight[data-annotation-id="${ids.softWrap}"]`)
+    .count();
+  check(n >= 1, "soft-wrapped stale selection still highlighted");
+}
+
+// … and the lost-text annotation has NO mark but an anchored card.
+{
+  const n = await page
+    .locator(`mark.annotation-highlight[data-annotation-id="${ids.lost}"]`)
+    .count();
+  const box = (await cardBoxes()).find((b) => b.id === ids.lost);
+  // Anchored to the block containing its startOffset (~the pitch paragraph),
+  // i.e. positioned in the upper part of the doc, not at 0 and not lost.
+  check(n === 0 && box && box.top > 0, "lost-text card anchored without a mark", `top=${Math.round(box?.top ?? -1)}`);
+}
+
+// 3. Long thread collapses: first + last comment, "⋯ N more" between,
+// comments clamped to 3 lines while inactive.
+{
+  const card = page.locator(`.comment-card[data-thread-id="${ids.longThread}"]`);
+  const commentCount = await card.locator(".thread-comment").count();
+  const gapText = await card.locator(".thread-gap").textContent();
+  check(commentCount === 2 && /2 more/.test(gapText ?? ""), "inactive long thread shows first+last with gap", `comments=${commentCount} gap="${gapText?.trim()}"`);
+  const clamp = await card
+    .locator(".comment-text")
+    .first()
+    .evaluate((el) => getComputedStyle(el).webkitLineClamp);
+  check(clamp === "3", "inactive comment text clamps to 3 lines", `clamp=${clamp}`);
+}
+
+// 4. Clicking a highlight activates its card, pinned level with the mark;
+// other cards pushed without overlap; marks all survive.
+{
+  await page.locator(`mark.annotation-highlight[data-annotation-id="${ids.tideTurns}"]`).first().click();
+  await page.waitForTimeout(400);
+  const active = await page.locator(`.comment-card[data-thread-id="${ids.tideTurns}"] .comment-thread.active`).count();
+  check(active === 1, "clicked mark activates its card");
+  await checkAligned("active card level with its highlight", ids.tideTurns);
+  await checkNoOverlap("layout with active card");
+  await reportMarks("after click on mark");
+}
+
+// 5. Activating the long thread expands it: all comments, no gap, reply form.
+{
+  await page.locator(`.comment-card[data-thread-id="${ids.longThread}"]`).click();
+  await page.waitForTimeout(400);
+  const card = page.locator(`.comment-card[data-thread-id="${ids.longThread}"]`);
+  const comments = await card.locator(".thread-comment").count();
+  const gaps = await card.locator(".thread-gap").count();
+  const form = await card.locator(".comment-form").count();
+  const clamped = await card.locator(".comment-text.clamped").count();
+  check(comments === 4 && gaps === 0 && form === 1 && clamped === 0, "active long thread fully expanded", `comments=${comments} gaps=${gaps} form=${form} clamped=${clamped}`);
+  await checkAligned("expanded card level with its highlight", ids.longThread);
+  await checkNoOverlap("layout with expanded card");
+}
+
+// 6. Resolved card: collapsed + dimmed at rest, expands on activation, its
+// mark turns from gray to blue.
+{
+  const collapsed = await page
+    .locator(`.comment-card[data-thread-id="${ids.resolved}"] .comment-thread.resolved.collapsed`)
+    .count();
+  check(collapsed === 1, "resolved card collapsed at rest");
+  const resolvedMark = page.locator(`mark.annotation-highlight[data-annotation-id="${ids.resolved}"]`).first();
   await resolvedMark.click();
-  await page.waitForTimeout(300);
-  await checkFocused("focused column on resolved mark", resolvedMark);
+  await page.waitForTimeout(400);
   const expanded = await page
-    .locator(".annotation-sidebar .comment-thread.active.resolved:not(.collapsed)")
+    .locator(`.comment-card[data-thread-id="${ids.resolved}"] .comment-thread.active.resolved:not(.collapsed)`)
     .count();
   const bg = await resolvedMark.evaluate((el) => getComputedStyle(el).backgroundColor);
-  if (expanded !== 1) failed = true;
-  console.log(`${expanded === 1 ? "PASS" : "FAIL"} resolved thread expanded (bg ${bg})`);
-  // Deactivate again for the following scenarios.
-  await page.locator(".md-doc h1").click();
-  await page.waitForTimeout(200);
+  check(expanded === 1, `resolved card expands on click (bg ${bg})`);
+  await checkNoOverlap("layout with resolved card expanded");
 }
 
-// 2. Click the same mark again (toggles activeId off and on).
-if ((await markCount()) > 0) {
-  await marks.first().click();
-  await report("after second click");
-}
-
-// 3. Click on plain text (deactivates), then the mark again.
+// 7. Clicking plain text deactivates; layout returns to rest.
 await page.locator(".md-doc p").first().click({ position: { x: 5, y: 5 } });
-await report("after click on plain text");
-if ((await markCount()) > 0) {
-  await marks.first().click();
-  await report("after re-click on mark");
+await page.waitForTimeout(400);
+{
+  const active = await page.locator(".comment-thread.active").count();
+  check(active === 0, "click on plain text deactivates");
+  await checkNoOverlap("layout after deactivation");
 }
+await reportMarks("after click on plain text");
 
-// 4. Simulated poll/focus reload.
+// 8. Reloads keep marks and cards stable.
 await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-await report("after focus reload");
-
-// 5. Realtime broadcast reload.
+await reportMarks("after focus reload");
 await page.evaluate(() => window.__mock.broadcast());
-await report("after realtime reload");
+await reportMarks("after realtime reload");
+await checkNoOverlap("layout after reloads");
 
-// 6. Drag a selection (pending highlight + popover), then dismiss it.
+// 9. Drag a selection (pending highlight + popover with focused textarea),
+// then dismiss it.
 const para = page.locator(".md-doc p").nth(1);
 const box = await para.boundingBox();
 await page.mouse.move(box.x + 10, box.y + 8);
@@ -142,34 +220,33 @@ await page.mouse.down();
 await page.mouse.move(box.x + 160, box.y + 8, { steps: 6 });
 await page.mouse.up();
 await page.waitForTimeout(400);
-console.log("popover visible:", await page.locator(".annotation-popover").isVisible().catch(() => false));
+check(await page.locator(".annotation-popover").isVisible().catch(() => false), "popover visible after selection");
 {
   const focused = await page.evaluate(
     () => document.activeElement?.classList?.contains("annotation-textarea") ?? false,
   );
-  if (!focused) failed = true;
-  console.log(`${focused ? "PASS" : "FAIL"} popover textarea auto-focused`);
+  check(focused, "popover textarea auto-focused");
 }
 console.log("marks with pending:", await markCount(), "+pending:", await page.locator("mark.pending-highlight").count());
-// Dismiss by clicking outside the doc+popover (the sidebar header).
-await page.locator(".annotation-sidebar-title").click();
-await report("after dismissing selection");
+// Dismiss by clicking outside the doc+popover (the header).
+await page.locator(".annotate-header").click();
+await reportMarks("after dismissing selection");
 
-// 7. Click a highlight right after a reload lands (race the reapply).
+// 10. Click a highlight right after a reload lands (race the reapply).
 await page.evaluate(() => window.__mock.broadcast());
 await marks.first().click({ timeout: 3000 }).catch((e) => console.log("click failed:", e.message.split("\n")[0]));
-await report("after click racing reload");
+await reportMarks("after click racing reload");
 
-// 8. Rapid repeated clicks on a mark.
+// 11. Rapid repeated clicks on a mark.
 for (let i = 0; i < 5; i++) {
   const n = await markCount();
   if (n === 0) break;
   await marks.first().click({ timeout: 2000 }).catch((e) => console.log("rapid click failed:", e.message.split("\n")[0]));
   await page.waitForTimeout(120);
 }
-await report("after rapid clicks");
+await reportMarks("after rapid clicks");
 
-// 9. Click a mark while text is selected (selection active), popover open.
+// 12. Click a mark while text is selected (selection active), popover open.
 const box2 = await para.boundingBox();
 await page.mouse.move(box2.x + 10, box2.y + 8);
 await page.mouse.down();
@@ -179,86 +256,8 @@ await page.waitForTimeout(300);
 if ((await markCount()) > 0) {
   await marks.first().click({ timeout: 2000 }).catch((e) => console.log("click w/ selection failed:", e.message.split("\n")[0]));
 }
-await report("after click while selection open");
-
-// 10. Host-scrolled panel: the whole panel is taller than the window and the
-// window scrolls it (the column's top goes off-screen above). Clicking a
-// highlight must open the thread at the top of the *current view*.
-{
-  await page.locator(".md-doc h1").click(); // deactivate anything active
-  await page.waitForTimeout(200);
-  await page.evaluate(() => {
-    const root = document.getElementById("root");
-    root.style.height = "1800px";
-    document.body.style.overflow = "visible";
-    const style = document.createElement("style");
-    style.textContent = ".annotate-scroll { overflow: visible !important; }";
-    document.head.appendChild(style);
-  });
-  await page.evaluate(() => window.scrollTo(0, 350));
-  await page.waitForTimeout(200);
-  const mark = page.locator("mark.annotation-highlight").nth(1);
-  await mark.scrollIntoViewIfNeeded();
-  await mark.click();
-  await page.waitForTimeout(300);
-  const { offsetInView, scrollY } = await page.evaluate(() => ({
-    // Viewport-relative top of the card: 0 means the top of the current view.
-    offsetInView: document.querySelector(".annotation-sidebar-float")?.getBoundingClientRect().top ?? -999,
-    scrollY: window.scrollY,
-  }));
-  const ok = scrollY > 0 && offsetInView >= -4 && offsetInView < 80;
-  if (!ok) failed = true;
-  console.log(
-    `${ok ? "PASS" : "FAIL"} host-scrolled panel: card at view top (scrollY=${Math.round(scrollY)}, offsetInView=${Math.round(offsetInView)})`,
-  );
-}
-
-// 11. Host-scrolled panel + activation that itself scrolls: clicking a thread
-// in the sidebar list smooth-scrolls the window to its highlight
-// (flashHighlight). The focused card must be placed against the *post-scroll*
-// view, not where the view was when the click landed.
-{
-  await page.locator(".sidebar-back").click(); // back to list mode
-  await page.waitForTimeout(200);
-  // The demo doc fits in one viewport, so push the highlights below the fold
-  // to force the activation scroll.
-  await page.evaluate(() => {
-    const spacer = document.createElement("div");
-    spacer.style.height = "1200px";
-    document.querySelector(".md-doc").prepend(spacer);
-  });
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.waitForTimeout(200);
-  // Activate a thread from the list; its highlight is now ~1.5 viewports down.
-  await page.locator('.annotation-sidebar [data-thread-id="ann-1"]').click();
-  // The destination is computed up front, so the card must already sit at its
-  // final document position while the smooth scroll is still running.
-  await page.waitForTimeout(100);
-  const early = await page.evaluate(() => ({
-    cardDocTop:
-      (document.querySelector(".annotation-sidebar-float")?.getBoundingClientRect().top ?? -9999) +
-      window.scrollY,
-    scrollY: window.scrollY,
-  }));
-  // Let the smooth scroll finish.
-  await page.waitForTimeout(1300);
-  const { offsetInView, scrollY } = await page.evaluate(() => ({
-    offsetInView: document.querySelector(".annotation-sidebar-float")?.getBoundingClientRect().top ?? -999,
-    scrollY: window.scrollY,
-  }));
-  const ok = scrollY > 0 && offsetInView >= -4 && offsetInView < 80;
-  if (!ok) failed = true;
-  console.log(
-    `${ok ? "PASS" : "FAIL"} focused card placed after activation scroll (scrollY=${Math.round(scrollY)}, offsetInView=${Math.round(offsetInView)})`,
-  );
-  // Early placement: mid-scroll, the card's document position already matched
-  // the final destination (final view top = final scrollY).
-  const earlyOk = early.scrollY < scrollY && Math.abs(early.cardDocTop - scrollY) < 80;
-  if (!earlyOk) failed = true;
-  console.log(
-    `${earlyOk ? "PASS" : "FAIL"} card at destination before scroll settles (earlyCardDocTop=${Math.round(early.cardDocTop)}, finalScrollY=${Math.round(scrollY)}, earlyScrollY=${Math.round(early.scrollY)})`,
-  );
-}
+await reportMarks("after click while selection open");
+await checkNoOverlap("final layout");
 
 await page.screenshot({ path: fileURLToPath(new URL("./repro-final.png", import.meta.url)), fullPage: false });
 await browser.close();

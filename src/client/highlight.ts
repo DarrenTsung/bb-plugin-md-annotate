@@ -8,6 +8,7 @@
  */
 import type { Annotation } from "../types.js";
 import { buildSourceMap } from "./offsets.js";
+import { normalizeNeedle, normalizeWithMap } from "../textNormalize.js";
 
 interface HighlightRange {
   annotationId: string;
@@ -202,6 +203,23 @@ function findAllOccurrences(haystack: string, needle: string): number[] {
   return indices;
 }
 
+/**
+ * Find `needle` in `haystack` with whitespace collapsed on both sides,
+ * returning the raw haystack range of the first hit. Rescues selections made
+ * across soft-wrapped markdown lines, whose stored text never byte-matches.
+ */
+function findNormalizedMatch(
+  haystack: string,
+  needle: string,
+): { start: number; end: number } | null {
+  const normNeedle = normalizeNeedle(needle);
+  if (!normNeedle) return null;
+  const norm = normalizeWithMap(haystack);
+  const idx = norm.text.indexOf(normNeedle);
+  if (idx === -1) return null;
+  return { start: norm.map[idx], end: norm.map[idx + normNeedle.length - 1] + 1 };
+}
+
 function highlightTextInElement(
   element: Element,
   range: HighlightRangeWithClass,
@@ -240,6 +258,10 @@ function highlightTextInElement(
 
   let matchStart: number;
   let matchEnd: number;
+  const normalizedMatch =
+    range.selectedText && range.selectedText.length > 0
+      ? findNormalizedMatch(fullText, range.selectedText)
+      : null;
 
   const blockEnd = parseInt(
     element.getAttribute("data-source-end") || String(blockStartOffset + fullText.length),
@@ -269,6 +291,12 @@ function highlightTextInElement(
       }
       matchStart = bestIdx;
       matchEnd = matchStart + range.selectedText.length;
+    } else if (normalizedMatch) {
+      // A selection across a soft-wrapped markdown line stores text whose
+      // whitespace never byte-matches the rendered text — match with
+      // whitespace collapsed on both sides and map back.
+      matchStart = normalizedMatch.start;
+      matchEnd = normalizedMatch.end;
     } else {
       if (range.stale) return; // offsets unreliable — don't guess.
       // Selection may span multiple blocks: highlight the overlapping raw range.

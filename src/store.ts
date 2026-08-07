@@ -9,6 +9,7 @@
  */
 import type { Database } from "better-sqlite3";
 import { randomUUID } from "node:crypto";
+import { normalizeNeedle, normalizeWithMap } from "./textNormalize.js";
 import type {
   Annotation,
   Comment,
@@ -326,7 +327,7 @@ export class AnnotationStore {
       .all(fileKey) as AnnotationRow[];
     let changed = false;
     const touch = this.db.prepare(
-      "UPDATE annotations SET start_offset = ?, end_offset = ?, context_before = ?, context_after = ?, stale = ?, updated_at = ? WHERE id = ?",
+      "UPDATE annotations SET start_offset = ?, end_offset = ?, selected_text = ?, context_before = ?, context_after = ?, stale = ?, updated_at = ? WHERE id = ?",
     );
 
     for (const row of rows) {
@@ -335,37 +336,59 @@ export class AnnotationStore {
       const currentSlice = newContent.slice(row.start_offset, row.end_offset);
       if (currentSlice === selectedText) {
         if (row.stale) {
-          touch.run(row.start_offset, row.end_offset, row.context_before, row.context_after, 0, new Date().toISOString(), id);
+          touch.run(row.start_offset, row.end_offset, selectedText, row.context_before, row.context_after, 0, new Date().toISOString(), id);
           changed = true;
         }
         continue;
       }
 
       // Try to find the text elsewhere in the document.
-      const matches: number[] = [];
+      const candidates: { start: number; end: number }[] = [];
       let searchStart = 0;
       while (true) {
         const idx = newContent.indexOf(selectedText, searchStart);
         if (idx === -1) break;
-        matches.push(idx);
+        candidates.push({ start: idx, end: idx + selectedText.length });
         searchStart = idx + 1;
       }
 
-      if (matches.length === 0) {
+      // A selection made across a soft-wrapped markdown line stores the DOM's
+      // text (no wrap indentation), which never byte-matches the raw file — so
+      // fall back to whitespace-normalized matching, mapped back to raw
+      // offsets. On success the selected text is healed to the raw slice so
+      // the next pass matches exactly.
+      if (candidates.length === 0) {
+        const needle = normalizeNeedle(selectedText);
+        if (needle.length > 0) {
+          const norm = normalizeWithMap(newContent);
+          let from = 0;
+          while (true) {
+            const idx = norm.text.indexOf(needle, from);
+            if (idx === -1) break;
+            candidates.push({
+              start: norm.map[idx],
+              end: norm.map[idx + needle.length - 1] + 1,
+            });
+            from = idx + 1;
+          }
+        }
+      }
+
+      if (candidates.length === 0) {
         if (!row.stale) {
-          touch.run(row.start_offset, row.end_offset, row.context_before, row.context_after, 1, new Date().toISOString(), id);
+          touch.run(row.start_offset, row.end_offset, selectedText, row.context_before, row.context_after, 1, new Date().toISOString(), id);
           changed = true;
         }
         continue;
       }
 
       // Score each match by surrounding context, proximity as tiebreaker.
-      let bestMatch = matches[0];
+      let best = candidates[0];
       let bestScore = 0;
-      for (const matchOffset of matches) {
+      for (const cand of candidates) {
         let score = 0;
-        const before = newContent.slice(Math.max(0, matchOffset - CONTEXT_LENGTH), matchOffset);
-        const after = newContent.slice(matchOffset + selectedText.length, matchOffset + selectedText.length + CONTEXT_LENGTH);
+        const before = newContent.slice(Math.max(0, cand.start - CONTEXT_LENGTH), cand.start);
+        const after = newContent.slice(cand.end, cand.end + CONTEXT_LENGTH);
 
         if (before.endsWith(row.context_before) && row.context_before.length >= 5) score += 2;
         else if (row.context_before.length >= 10 && before.includes(row.context_before.slice(-10))) score += 1;
@@ -373,10 +396,10 @@ export class AnnotationStore {
         if (after.startsWith(row.context_after) && row.context_after.length >= 5) score += 2;
         else if (row.context_after.length >= 10 && after.includes(row.context_after.slice(0, 10))) score += 1;
 
-        const closer = Math.abs(matchOffset - row.start_offset) < Math.abs(bestMatch - row.start_offset);
+        const closer = Math.abs(cand.start - row.start_offset) < Math.abs(best.start - row.start_offset);
         if (score > bestScore || (score === bestScore && closer)) {
           bestScore = score;
-          bestMatch = matchOffset;
+          best = cand;
         }
       }
 
@@ -384,15 +407,15 @@ export class AnnotationStore {
       // the match could be a coincidental duplicate.
       if (bestScore === 0) {
         if (!row.stale) {
-          touch.run(row.start_offset, row.end_offset, row.context_before, row.context_after, 1, new Date().toISOString(), id);
+          touch.run(row.start_offset, row.end_offset, selectedText, row.context_before, row.context_after, 1, new Date().toISOString(), id);
           changed = true;
         }
         continue;
       }
 
-      const contextBefore = newContent.slice(Math.max(0, bestMatch - CONTEXT_LENGTH), bestMatch);
-      const contextAfter = newContent.slice(bestMatch + selectedText.length, bestMatch + selectedText.length + CONTEXT_LENGTH);
-      touch.run(bestMatch, bestMatch + selectedText.length, contextBefore, contextAfter, 0, new Date().toISOString(), id);
+      const contextBefore = newContent.slice(Math.max(0, best.start - CONTEXT_LENGTH), best.start);
+      const contextAfter = newContent.slice(best.end, best.end + CONTEXT_LENGTH);
+      touch.run(best.start, best.end, newContent.slice(best.start, best.end), contextBefore, contextAfter, 0, new Date().toISOString(), id);
       changed = true;
     }
 

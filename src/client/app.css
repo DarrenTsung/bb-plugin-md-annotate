@@ -362,73 +362,49 @@ mark.pending-highlight {
   opacity: 0.65;
 }
 
-/* ---- sidebar ------------------------------------------------------------- */
+/* ---- floating comment margin --------------------------------------------- */
 
-.annotation-sidebar {
-  width: 340px;
+/* Doc and comments share one scroll; the margin is a positioning context and
+   the cards float inside it, level with their highlights. No divider line —
+   the cards are free-floating objects. */
+.annotate-layout {
+  display: flex;
+  align-items: stretch;
+  min-height: 100%;
+}
+.annotate-layout .annotate-doc-wrap {
+  flex: 1;
+  min-width: 0;
+}
+.annotate-margin {
   flex: none;
-  border-left: 1px solid var(--ma-border);
-  overflow-y: auto;
-  background: var(--ma-bg);
-  display: flex;
-  flex-direction: column;
+  width: 320px;
+  position: relative;
+  padding: 0;
 }
 
-/* Focused mode: the column shows only the selected thread, starting at the
-   top of the visible column. */
-.annotation-sidebar.focused {
-  overflow-y: auto;
+.comment-card {
+  position: absolute;
+  left: 4px;
+  right: 16px;
+  z-index: 1;
 }
-
-.sidebar-back {
-  display: block;
-  margin: 0 4px 4px;
-  background: var(--ma-bg);
-  border: none;
-  padding: 2px 4px;
-  border-radius: 4px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--ma-text-muted);
-  cursor: pointer;
+/* Enabled one frame after the first placement, so the initial layout doesn't
+   animate every card sliding in from the top. */
+.comment-card.placed {
+  transition: top 0.25s ease;
 }
-.sidebar-back:hover {
-  color: var(--ma-text);
-  background: var(--ma-bg-secondary);
-}
-
-.annotation-sidebar-float {
-  padding: 8px 8px 12px;
-}
-.annotation-sidebar-float .comment-thread {
-  border: 1px solid var(--ma-border);
-  border-radius: 6px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-  border-bottom-width: 1px;
-}
-.annotation-sidebar-float .comment-thread.active {
-  border-left: 3px solid var(--ma-primary);
-}
-
-.annotation-sidebar-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 12px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ma-text);
-  border-bottom: 1px solid var(--ma-border);
-  position: sticky;
-  top: 0;
-  background: var(--ma-bg);
+.comment-card.active {
   z-index: 2;
 }
-
-.comment-count {
-  font-weight: 400;
-  color: var(--ma-text-secondary);
-  font-size: 11px;
+.comment-card .comment-thread {
+  border: 1px solid var(--ma-border);
+  border-radius: 8px;
+  background: var(--ma-bg);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.07);
+}
+.comment-card.active .comment-thread {
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
 }
 
 .annotation-empty {
@@ -438,30 +414,14 @@ mark.pending-highlight {
   font-size: 12px;
 }
 
-.sidebar-divider {
-  display: flex;
-  align-items: center;
-  height: 32px;
-  padding: 0 12px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--ma-text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  border-top: 2px solid var(--ma-border);
-  margin-top: 4px;
-  background: var(--ma-bg-secondary);
-}
-
 /* ---- comment thread ------------------------------------------------------ */
 
 .comment-thread {
   position: relative;
   padding: 7px 12px;
-  border-bottom: 1px solid var(--ma-border);
   border-left: 3px solid transparent;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, padding-left 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .comment-thread:hover { background: var(--ma-bg-secondary); }
@@ -469,7 +429,6 @@ mark.pending-highlight {
 .comment-thread.active {
   background: var(--ma-primary-light);
   border-left-color: var(--ma-primary);
-  padding-left: 9px;
 }
 
 .comment-thread.resolved { opacity: 0.5; }
@@ -640,6 +599,29 @@ mark.pending-highlight {
   line-height: 1.5;
   word-wrap: break-word;
 }
+
+/* Inactive cards keep each comment to a glance — about a short paragraph. */
+.comment-text.clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+/* "⋯ N more" between the first and last comment of an inactive thread. */
+.thread-gap {
+  display: block;
+  width: 100%;
+  border: none;
+  background: none;
+  padding: 1px 0;
+  margin: 1px 0;
+  font-size: 11px;
+  color: var(--ma-text-muted);
+  text-align: left;
+  cursor: pointer;
+}
+.thread-gap:hover { color: var(--ma-primary); }
 
 .comment-text code {
   background: var(--ma-bg-secondary);

@@ -5,7 +5,7 @@ import type { PluginFileOpenerProps } from "@bb/plugin-sdk/app";
 import type { rpcContract } from "../../server";
 import type { Annotation, AnnotateSource, FileState } from "../types";
 import { renderMarkdown } from "./markdown.js";
-import { applyHighlights, flashHighlight, scrollToHighlight } from "./highlight.js";
+import { applyHighlights, flashHighlight } from "./highlight.js";
 import { useTextSelection } from "./useTextSelection.js";
 
 type Rpc = ReturnType<typeof useRpc<typeof rpcContract>>;
@@ -143,12 +143,6 @@ function pendingNeedsReply(a: Annotation): boolean {
   return last?.author === "user";
 }
 
-/** Timestamp of the most recent activity on a thread (last comment, else updatedAt). */
-function lastActivityOf(a: Annotation): number {
-  const last = a.comments[a.comments.length - 1];
-  return new Date(last?.createdAt ?? a.updatedAt ?? a.createdAt).getTime();
-}
-
 /**
  * Lightweight inline markdown renderer for comment text (ported from the
  * original md-annotate ThreadComments): fenced code blocks, inline code,
@@ -251,7 +245,7 @@ function ReplyForm(props: {
   );
 }
 
-function SidebarItem(props: {
+function CommentCard(props: {
   annotation: Annotation;
   active: boolean;
   onActivate: () => void;
@@ -363,50 +357,79 @@ function SidebarItem(props: {
         </button>
       </div>
 
-      <div className="thread-comments">
-        {a.comments.map((c, index) => (
-          <div
-            key={c.id}
-            className={`thread-comment ${c.author === "agent" ? "claude-comment" : "user-comment"}`}
-          >
-            <div className="comment-header">
-              <span className="comment-author">{c.author === "agent" ? "Agent" : "You"}</span>
-              <span className="comment-time">{formatTime(c.createdAt)}</span>
-              {index === 0 && a.working && (
-                <span className="working-dot" title="The agent is working on this" />
-              )}
-              {index === 0 && !a.working && pending && (
-                <span className="pending-dot" title="Waiting for the agent" />
-              )}
-            </div>
-            {index === 0 && (
-              <blockquote
-                className="comment-quote"
-                title="Scroll to highlight"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onQuoteClick();
-                }}
+      {(() => {
+        // Inactive cards stay compact: first and last comment only, with the
+        // hidden middle summarized as a clickable "⋯ N more". Active shows all.
+        const visible =
+          active || a.comments.length <= 2
+            ? a.comments
+            : [a.comments[0], a.comments[a.comments.length - 1]];
+        const hiddenCount = a.comments.length - visible.length;
+        return (
+          <div className="thread-comments">
+            {visible.map((c, index) => (
+              <div key={c.id} className="thread-comment-slot">
+                {index === 1 && hiddenCount > 0 && (
+                  <button
+                    type="button"
+                    className="thread-gap"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onActivate();
+                    }}
+                  >
+                    ⋯ {hiddenCount} more {hiddenCount === 1 ? "comment" : "comments"}
+                  </button>
+                )}
+                <div
+                  className={`thread-comment ${c.author === "agent" ? "claude-comment" : "user-comment"}`}
+                >
+                  <div className="comment-header">
+                    <span className="comment-author">{c.author === "agent" ? "Agent" : "You"}</span>
+                    <span className="comment-time">{formatTime(c.createdAt)}</span>
+                    {index === 0 && a.working && (
+                      <span className="working-dot" title="The agent is working on this" />
+                    )}
+                    {index === 0 && !a.working && pending && (
+                      <span className="pending-dot" title="Waiting for the agent" />
+                    )}
+                  </div>
+                  {index === 0 && (
+                    <blockquote
+                      className="comment-quote"
+                      title="Flash the highlighted text"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onQuoteClick();
+                      }}
+                    >
+                      {a.selectedText.length > 60
+                        ? a.selectedText.slice(0, 57) + "..."
+                        : a.selectedText}
+                    </blockquote>
+                  )}
+                  <div
+                    className={`comment-text${active ? "" : " clamped"}`}
+                    dangerouslySetInnerHTML={{ __html: renderCommentMarkdown(c.text) }}
+                  />
+                </div>
+              </div>
+            ))}
+            {a.working && (
+              <div
+                className="thread-comment claude-comment typing-indicator"
+                aria-label="Agent is typing"
               >
-                {a.selectedText.length > 60 ? a.selectedText.slice(0, 57) + "..." : a.selectedText}
-              </blockquote>
+                <div className="typing-dots">
+                  <span />
+                  <span />
+                  <span />
+                </div>
+              </div>
             )}
-            <div
-              className="comment-text"
-              dangerouslySetInnerHTML={{ __html: renderCommentMarkdown(c.text) }}
-            />
           </div>
-        ))}
-        {a.working && (
-          <div className="thread-comment claude-comment typing-indicator" aria-label="Agent is typing">
-            <div className="typing-dots">
-              <span />
-              <span />
-              <span />
-            </div>
-          </div>
-        )}
-      </div>
+        );
+      })()}
 
       {active && (
         <div className="thread-actions">
@@ -431,17 +454,18 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const docRef = useRef<HTMLDivElement>(null);
-  const sidebarRef = useRef<HTMLDivElement>(null);
+  // The comment margin: cards are absolutely positioned inside it, level with
+  // their highlights.
+  const marginRef = useRef<HTMLDivElement>(null);
+  const cardRefs = useRef(new Map<string, HTMLDivElement>());
+  const [cardTops, setCardTops] = useState<Record<string, number>>({});
+  // Card `top` transitions are enabled only after the first placement, so the
+  // initial layout doesn't animate every card sliding in from 0.
+  const [cardsPlaced, setCardsPlaced] = useState(false);
+  // Bumped whenever a card's rendered size changes (reply form animating in,
+  // fonts landing) — heights measured mid-animation would leave overlaps.
+  const [measureNonce, setMeasureNonce] = useState(0);
   const fileKeyRef = useRef<string | null>(null);
-  // Offset (px) pushing the focused-thread card down to the top of the
-  // *visible* part of the column.
-  const [floatTop, setFloatTop] = useState(0);
-  // How far the sidebar's viewport position is about to shift because
-  // activating a thread started a smooth scroll toward its highlight
-  // (scrollToHighlight's prediction). Consumed by the placement effect.
-  const pendingShiftRef = useRef(0);
-  // Bumped when an already-focused card must re-place (quote click scrolls).
-  const [placeNonce, setPlaceNonce] = useState(0);
 
   const sourceMemo = useMemo(
     () => ({
@@ -538,35 +562,86 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     }
   }, [activeId, html, state, selection]);
 
-  // Entering focused mode: the thread starts at the top of the *current
-  // view*. When the column itself scrolls, that's its top (reset the scroll);
-  // when a host container scrolls the whole panel (so the column's top is
-  // off-screen above), push the card down to the visible top instead.
+  // Re-layout when any card's size settles differently than measured — the
+  // reply form animates open, so the height at effect time undershoots.
+  useEffect(() => {
+    const ro = new ResizeObserver(() => setMeasureNonce((n) => n + 1));
+    for (const el of cardRefs.current.values()) ro.observe(el);
+    return () => ro.disconnect();
+  }, [state, html, activeId]);
+
+  // Float each card level with its highlight, pushing colliders apart.
   //
-  // Activation usually also smooth-scrolls the doc to the highlight, and when
-  // the *host* is what scrolls, the view the card should sit at the top of is
-  // the post-scroll one. scrollToHighlight predicted how far the sidebar's
-  // viewport position will shift (pendingShiftRef), so the destination is
-  // known now — place the card there directly instead of waiting out the
-  // animation.
-  useLayoutEffect(() => {
-    if (!activeId) return;
-    const sidebar = sidebarRef.current;
-    if (!sidebar) return;
-    sidebar.scrollTo({ top: 0 });
-    const shift = pendingShiftRef.current;
-    pendingShiftRef.current = 0;
-    const sidebarTop = sidebar.getBoundingClientRect().top - shift;
-    let visibleTop = 0; // window viewport fallback
-    for (let a = sidebar.parentElement; a; a = a.parentElement) {
-      const s = getComputedStyle(a);
-      if (/(auto|scroll|overlay)/.test(s.overflowY) && a.scrollHeight > a.clientHeight) {
-        visibleTop = a.getBoundingClientRect().top;
-        break;
+  // Runs *after* the applyHighlights effect above (declaration order), so the
+  // marks are in the DOM when anchors are measured. An annotation with no
+  // mark (stale, text deleted) anchors to the markdown block containing its
+  // startOffset — the comment stays roughly where its text was instead of
+  // getting lost. The active card is pinned exactly at its anchor and
+  // neighbors are pushed up/down; otherwise a top-down greedy pass keeps
+  // cards in document order without overlaps.
+  useEffect(() => {
+    const margin = marginRef.current;
+    if (!margin || !state) return;
+    const anns = state.annotations ?? [];
+    if (anns.length === 0) {
+      if (Object.keys(cardTops).length > 0) setCardTops({});
+      return;
+    }
+    const baseTop = margin.getBoundingClientRect().top;
+    const doc = docRef.current;
+    const entries = anns
+      .map((a) => {
+        let anchor: number | null = null;
+        const mark = doc?.querySelector(
+          `mark.annotation-highlight[data-annotation-id="${a.id}"]`,
+        );
+        if (mark) {
+          anchor = mark.getBoundingClientRect().top - baseTop;
+        } else if (doc) {
+          // Lost highlight: approximate with the block holding startOffset.
+          // Later (deeper) matches win, so the anchor is the innermost block.
+          for (const el of Array.from(doc.querySelectorAll("[data-source-start]"))) {
+            const s = parseInt(el.getAttribute("data-source-start") || "0", 10);
+            const e = parseInt(el.getAttribute("data-source-end") || "0", 10);
+            if (a.startOffset >= s && a.startOffset < e) {
+              anchor = el.getBoundingClientRect().top - baseTop;
+            }
+          }
+        }
+        return { id: a.id, anchor: Math.max(0, anchor ?? 0) };
+      })
+      .sort((x, y) => x.anchor - y.anchor);
+
+    const GAP = 10;
+    const heights = entries.map((e) => cardRefs.current.get(e.id)?.offsetHeight ?? 0);
+    const tops: number[] = new Array(entries.length);
+    const activeIdx = entries.findIndex((e) => e.id === activeId);
+    if (activeIdx >= 0) {
+      tops[activeIdx] = entries[activeIdx].anchor;
+      for (let i = activeIdx - 1; i >= 0; i--) {
+        tops[i] = Math.min(entries[i].anchor, tops[i + 1] - heights[i] - GAP);
+      }
+      for (let i = activeIdx + 1; i < entries.length; i++) {
+        tops[i] = Math.max(entries[i].anchor, tops[i - 1] + heights[i - 1] + GAP);
+      }
+    } else {
+      let prevBottom = -Infinity;
+      for (let i = 0; i < entries.length; i++) {
+        tops[i] = Math.max(entries[i].anchor, prevBottom + GAP);
+        prevBottom = tops[i] + heights[i];
       }
     }
-    setFloatTop(Math.max(0, visibleTop - sidebarTop));
-  }, [activeId, placeNonce]);
+
+    const next: Record<string, number> = {};
+    entries.forEach((e, i) => {
+      next[e.id] = Math.max(0, Math.round(tops[i]));
+    });
+    const same =
+      Object.keys(next).length === Object.keys(cardTops).length &&
+      Object.entries(next).every(([k, v]) => cardTops[k] === v);
+    if (!same) setCardTops(next);
+    else if (!cardsPlaced) setCardsPlaced(true);
+  }, [state, html, activeId, cardTops, cardsPlaced, selection, measureNonce]);
 
   // Clicking a highlight focuses its thread in the sidebar; clicking plain
   // markdown (not a highlight) unselects whatever thread is active.
@@ -711,105 +786,77 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
 
       <div className="annotate-body">
         <div className="annotate-scroll" ref={scrollRef}>
-          <div className="annotate-doc-wrap" ref={docRef}>
-            {state?.rawMarkdown ? (
-              <div className="md-doc" dangerouslySetInnerHTML={htmlProp} />
-            ) : error ? (
-              <div className="annotate-error-block">
-                <p>Could not open this file for annotation.</p>
-                <p className="annotate-error">{error}</p>
-              </div>
-            ) : (
-              <div className="annotate-loading">Loading…</div>
-            )}
-            {selection && selectionPos && (
-              <SelectionPopover
-                selectionTop={selectionPos.top}
-                selectionBottom={selectionPos.bottom}
-                selectionLeft={selectionPos.left}
-                selectedText={selection.offset.selectedText}
-                scrollRef={scrollRef}
-                onSubmit={createAnnotation}
-                onCancel={clearSelection}
-                busy={busy}
-              />
-            )}
-          </div>
-        </div>
-
-        {(() => {
-          const all = state?.annotations ?? [];
-          const active = all.find((a) => a.id === activeId) ?? null;
-          const renderItem = (a: Annotation) => (
-            <div key={a.id} data-thread-id={a.id}>
-              <SidebarItem
-                annotation={a}
-                active={a.id === activeId}
-                onActivate={() => {
-                  pendingShiftRef.current = scrollToHighlight(a.id, sidebarRef.current);
-                  setActiveId(a.id);
-                  setPlaceNonce((n) => n + 1);
-                  flashHighlight(a.id);
-                }}
-                onDeactivate={() => setActiveId(null)}
-                onQuoteClick={() => {
-                  pendingShiftRef.current = scrollToHighlight(a.id, sidebarRef.current);
-                  setPlaceNonce((n) => n + 1);
-                  flashHighlight(a.id);
-                }}
-                onResolveToggle={resolveToggle}
-                onDelete={deleteAnnotation}
-                onReply={addComment}
-                busy={busy}
-              />
-            </div>
-          );
-
-          // Focused mode (Google Docs style): the column shows only the
-          // selected thread, floated level with its highlight.
-          if (active) {
-            return (
-              <div className="annotation-sidebar focused" ref={sidebarRef}>
-                <div className="annotation-sidebar-float" style={{ marginTop: floatTop }}>
-                  <button
-                    type="button"
-                    className="sidebar-back"
-                    onClick={() => setActiveId(null)}
-                  >
-                    ‹ All comments{all.length > 0 ? ` (${all.length})` : ""}
-                  </button>
-                  {renderItem(active)}
+          <div className="annotate-layout">
+            <div className="annotate-doc-wrap" ref={docRef}>
+              {state?.rawMarkdown ? (
+                <div className="md-doc" dangerouslySetInnerHTML={htmlProp} />
+              ) : error ? (
+                <div className="annotate-error-block">
+                  <p>Could not open this file for annotation.</p>
+                  <p className="annotate-error">{error}</p>
                 </div>
-              </div>
-            );
-          }
+              ) : (
+                <div className="annotate-loading">Loading…</div>
+              )}
+              {selection && selectionPos && (
+                <SelectionPopover
+                  selectionTop={selectionPos.top}
+                  selectionBottom={selectionPos.bottom}
+                  selectionLeft={selectionPos.left}
+                  selectedText={selection.offset.selectedText}
+                  scrollRef={scrollRef}
+                  onSubmit={createAnnotation}
+                  onCancel={clearSelection}
+                  busy={busy}
+                />
+              )}
+            </div>
 
-          // List mode: open threads in document order; resolved below,
-          // newest first.
-          const open = all
-            .filter((a) => a.status === "open")
-            .sort((a, b) => a.startOffset - b.startOffset);
-          const resolved = all
-            .filter((a) => a.status === "resolved")
-            .sort((a, b) => lastActivityOf(b) - lastActivityOf(a));
-          return (
-            <div className="annotation-sidebar" ref={sidebarRef}>
-              <div className="annotation-sidebar-title">
-                Comments
-                {all.length > 0 && <span className="comment-count">{all.length}</span>}
-              </div>
-              {all.length === 0 && !error && (
+            {/* Free-floating comment cards, each level with its highlight. */}
+            <div className="annotate-margin" ref={marginRef}>
+              {state?.rawMarkdown && (state.annotations?.length ?? 0) === 0 && !error && (
                 <div className="annotation-empty">
                   Select text in the document to comment on it. The comment is
                   queued to the linked thread and the agent answers it in place.
                 </div>
               )}
-              {open.map(renderItem)}
-              {resolved.length > 0 && <div className="sidebar-divider">Resolved</div>}
-              {resolved.map(renderItem)}
+              {(state?.annotations ?? [])
+                .slice()
+                .sort((a, b) => a.startOffset - b.startOffset)
+                .map((a) => (
+                  <div
+                    key={a.id}
+                    data-thread-id={a.id}
+                    ref={(el) => {
+                      if (el) cardRefs.current.set(a.id, el);
+                      else cardRefs.current.delete(a.id);
+                    }}
+                    className={`comment-card${a.id === activeId ? " active" : ""}${cardsPlaced ? " placed" : ""}`}
+                    style={
+                      cardTops[a.id] !== undefined
+                        ? { top: cardTops[a.id] }
+                        : { top: 0, visibility: "hidden" }
+                    }
+                  >
+                    <CommentCard
+                      annotation={a}
+                      active={a.id === activeId}
+                      onActivate={() => {
+                        setActiveId(a.id);
+                        flashHighlight(a.id);
+                      }}
+                      onDeactivate={() => setActiveId(null)}
+                      onQuoteClick={() => flashHighlight(a.id)}
+                      onResolveToggle={resolveToggle}
+                      onDelete={deleteAnnotation}
+                      onReply={addComment}
+                      busy={busy}
+                    />
+                  </div>
+                ))}
             </div>
-          );
-        })()}
+          </div>
+        </div>
       </div>
     </div>
   );

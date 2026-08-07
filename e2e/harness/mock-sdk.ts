@@ -37,22 +37,28 @@ const minAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 
 function makeAnnotation(opts: {
   sel: string;
+  /** Raw-file offsets when the DOM-captured `sel` differs from the raw slice
+   *  (soft-wrapped selections) or the text no longer exists (stale). */
+  startOffset?: number;
+  endOffset?: number;
   status?: string;
   stale?: boolean;
   working?: boolean;
   comments: Array<{ author: "user" | "agent"; text: string; kind?: string; min: number }>;
   createdMin: number;
 }) {
-  const start = rawDoc.indexOf(opts.sel);
+  const found = rawDoc.indexOf(opts.sel);
+  const start = opts.startOffset ?? (found < 0 ? 200 : found);
+  const end = opts.endOffset ?? start + opts.sel.length;
   return {
     id: uid("ann"),
     fileKey: "mock:/demo.md",
     filePath: "annotate-demo.md",
     selectedText: opts.sel,
-    startOffset: start < 0 ? 200 : start,
-    endOffset: (start < 0 ? 200 : start) + opts.sel.length,
-    contextBefore: start < 0 ? "" : rawDoc.slice(Math.max(0, start - 40), start),
-    contextAfter: start < 0 ? "" : rawDoc.slice(start + opts.sel.length, start + opts.sel.length + 40),
+    startOffset: start,
+    endOffset: end,
+    contextBefore: rawDoc.slice(Math.max(0, start - 40), start),
+    contextAfter: rawDoc.slice(end, end + 40),
     status: opts.status ?? "open",
     stale: opts.stale ?? false,
     working: opts.working ?? false,
@@ -91,6 +97,44 @@ const annotations: any[] = [
       { author: "user", text: "This is the best idea in the doc, lead with it.", kind: "comment", min: 120 },
       { author: "agent", text: "Moved it up into the pitch's first paragraph.", min: 110 },
     ],
+  }),
+  // A selection made across a soft-wrapped list line, with the trailing
+  // newline the DOM capture picks up at a line end: it never byte-matches the
+  // raw slice OR the rendered text, and the server marked it stale — the
+  // whitespace-normalized fallback must still place the mark (this is the
+  // exact shape of the " do not\nlove it.\n" bug).
+  makeAnnotation({
+    sel: "whoever owns\nthe most stalls wins,\n",
+    startOffset: rawDoc.indexOf("whoever owns"),
+    endOffset: rawDoc.indexOf("wins,") + "wins,".length,
+    stale: true,
+    createdMin: 18,
+    comments: [{ author: "user", text: "Strongly agree with stalls over the race.", min: 18 }],
+  }),
+  // A long back-and-forth: inactive cards must collapse the middle into
+  // "⋯ N more" and clamp each comment to a few lines.
+  makeAnnotation({
+    sel: "refresh the tide pool if it is empty",
+    createdMin: 90,
+    comments: [
+      {
+        author: "user",
+        text: "Refilling only when empty means one hoarder can starve the table for several rounds in a row, which feels bad for everyone else and slows the game down a lot in playtests we ran last week.",
+        min: 90,
+      },
+      { author: "agent", text: "Playtest data agrees — three-round droughts happened twice.", min: 80 },
+      { author: "user", text: "What about a partial trickle each round instead?", min: 70 },
+      { author: "agent", text: "Trickle of 2 shells per round tested well. Updated the draft.", min: 60 },
+    ],
+  }),
+  // Text that was deleted from the document entirely: no highlight can be
+  // placed, but the card must stay anchored near where the text was
+  // (the block containing its startOffset) instead of getting lost.
+  makeAnnotation({
+    sel: "a sentence that was deleted from the doc",
+    stale: true,
+    createdMin: 200,
+    comments: [{ author: "user", text: "Is this still true after the rewrite?", min: 200 }],
   }),
 ];
 
