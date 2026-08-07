@@ -57,11 +57,16 @@ async function reportMarks(label) {
   check(n === initial, `${label}: ${n}/${initial} marks`);
 }
 
-// Geometry of every placed (visible) card, in page coordinates.
+// Geometry of every placed (visible) card, in page coordinates. Focused mode
+// hides the non-active cards via class (computed visibility), initial
+// placement via inline style — check the computed style to catch both.
 async function cardBoxes() {
   return page.$$eval(".comment-card", (els) =>
     els
-      .filter((e) => e.style.visibility !== "hidden")
+      .filter((e) => {
+        const cs = getComputedStyle(e);
+        return cs.visibility !== "hidden" && cs.opacity !== "0";
+      })
       .map((e) => {
         const r = e.getBoundingClientRect();
         return { id: e.dataset.threadId, top: r.top, bottom: r.bottom };
@@ -151,19 +156,29 @@ async function checkAligned(label, id) {
 }
 
 // 4. Clicking a highlight activates its card, pinned level with the mark;
-// other cards pushed without overlap; marks all survive.
+// focused mode hides every other card; marks all survive.
 {
   await page.locator(`mark.annotation-highlight[data-annotation-id="${ids.tideTurns}"]`).first().click();
   await page.waitForTimeout(400);
   const active = await page.locator(`.comment-card[data-thread-id="${ids.tideTurns}"] .comment-thread.active`).count();
   check(active === 1, "clicked mark activates its card");
   await checkAligned("active card level with its highlight", ids.tideTurns);
-  await checkNoOverlap("layout with active card");
+  const visible = await cardBoxes();
+  check(
+    visible.length === 1 && visible[0].id === ids.tideTurns,
+    "focused mode hides all other cards",
+    `visible=${visible.length}`,
+  );
   await reportMarks("after click on mark");
 }
 
 // 5. Activating the long thread expands it: all comments, no gap, reply form.
+// (Deactivate first — focused mode makes the other cards unclickable.)
 {
+  await page.locator(".md-doc p").first().click({ position: { x: 5, y: 5 } });
+  await page.waitForTimeout(400);
+  const atRest = await cardBoxes();
+  check(atRest.length === 6, "deactivating restores all cards", `visible=${atRest.length}`);
   await page.locator(`.comment-card[data-thread-id="${ids.longThread}"]`).click();
   await page.waitForTimeout(400);
   const card = page.locator(`.comment-card[data-thread-id="${ids.longThread}"]`);
@@ -191,7 +206,8 @@ async function checkAligned(label, id) {
     .count();
   const bg = await resolvedMark.evaluate((el) => getComputedStyle(el).backgroundColor);
   check(expanded === 1, `resolved card expands on click (bg ${bg})`);
-  await checkNoOverlap("layout with resolved card expanded");
+  const visible = await cardBoxes();
+  check(visible.length === 1 && visible[0].id === ids.resolved, "focused resolved card is the only one visible", `visible=${visible.length}`);
 }
 
 // 7. Clicking plain text deactivates; layout returns to rest.
@@ -258,6 +274,34 @@ if ((await markCount()) > 0) {
 }
 await reportMarks("after click while selection open");
 await checkNoOverlap("final layout");
+
+// 13. "Delete X Resolved" in the header: shown with the count, needs a
+// confirm — dismissing keeps everything, accepting deletes the resolved
+// thread and its mark.
+{
+  const btn = page.locator(".delete-resolved-btn");
+  const label = (await btn.textContent())?.trim();
+  check(label === "Delete 1 Resolved", "header shows Delete 1 Resolved", `label="${label}"`);
+
+  page.once("dialog", (d) => void d.dismiss());
+  await btn.click();
+  await page.waitForTimeout(300);
+  const stillThere = await page.locator(`.comment-card[data-thread-id="${ids.resolved}"]`).count();
+  check(stillThere === 1 && (await markCount()) === initial, "dismissing the confirm deletes nothing");
+
+  page.once("dialog", (d) => void d.accept());
+  await btn.click();
+  await page.waitForTimeout(500);
+  const gone = await page.locator(`.comment-card[data-thread-id="${ids.resolved}"]`).count();
+  const marksNow = await markCount();
+  const btnGone = await page.locator(".delete-resolved-btn").count();
+  check(
+    gone === 0 && marksNow === initial - 1 && btnGone === 0,
+    "accepting deletes the resolved thread, its mark, and the button",
+    `card=${gone} marks=${marksNow}/${initial - 1} btn=${btnGone}`,
+  );
+  await checkNoOverlap("layout after bulk delete");
+}
 
 await page.screenshot({ path: fileURLToPath(new URL("./repro-final.png", import.meta.url)), fullPage: false });
 await browser.close();

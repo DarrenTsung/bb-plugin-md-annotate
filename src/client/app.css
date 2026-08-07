@@ -169,9 +169,14 @@ mark.annotation-highlight {
 mark.annotation-highlight:hover {
   background: color-mix(in oklab, #fbbf24 32%, transparent);
 }
+/* Resolved marks are barely-there: the conversation is over, so the text
+   should read as plain prose with only a whisper that it was discussed. */
 mark.annotation-highlight.resolved {
-  background: color-mix(in oklab, var(--muted-foreground) 14%, transparent);
-  box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--muted-foreground) 40%, transparent);
+  background: color-mix(in oklab, var(--muted-foreground) 5%, transparent);
+  box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--muted-foreground) 14%, transparent);
+}
+mark.annotation-highlight.resolved:hover {
+  background: color-mix(in oklab, var(--muted-foreground) 12%, transparent);
 }
 /* The selected thread's highlight: brighter amber with the primary-blue
    underline; a resolved one shifts from gray to blue so the click visibly
@@ -392,10 +397,17 @@ mark.pending-highlight {
 /* Enabled one frame after the first placement, so the initial layout doesn't
    animate every card sliding in from the top. */
 .comment-card.placed {
-  transition: top 0.25s ease;
+  transition: top 0.25s ease, opacity 0.2s ease, visibility 0.2s;
 }
 .comment-card.active {
   z-index: 2;
+}
+/* Focused thread mode: every card except the active one goes away, so the
+   conversation being read has the whole margin to itself. */
+.comment-card.backgrounded {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 .comment-card .comment-thread {
   border: 1px solid var(--ma-border);

@@ -754,8 +754,37 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     [rpc, path, sourceMemo, load, activeId],
   );
 
+  const deleteResolved = useCallback(async () => {
+    const resolved = (state?.annotations ?? []).filter((a) => a.status === "resolved");
+    if (resolved.length === 0) return;
+    const noun = resolved.length === 1 ? "thread" : "threads";
+    if (!window.confirm(`Delete ${resolved.length} resolved ${noun}? This cannot be undone.`)) {
+      return;
+    }
+    setBusy(true);
+    try {
+      for (const a of resolved) {
+        const res = await rpc.call("deleteAnnotation", {
+          path,
+          source: sourceMemo,
+          annotationId: a.id,
+        });
+        if (!res.ok) toast.error(res.error ?? "Failed to delete annotation");
+      }
+      if (activeId && resolved.some((a) => a.id === activeId)) setActiveId(null);
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  }, [rpc, path, sourceMemo, load, state?.annotations, activeId]);
+
   const pendingCount = useMemo(
     () => state?.annotations?.filter(pendingNeedsReply).length ?? 0,
+    [state?.annotations],
+  );
+
+  const resolvedCount = useMemo(
+    () => state?.annotations?.filter((a) => a.status === "resolved").length ?? 0,
     [state?.annotations],
   );
 
@@ -782,6 +811,16 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
             <span className="annotate-pending">{pendingCount} pending</span>
           ) : null}
         </div>
+        {resolvedCount > 0 && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm delete-resolved-btn"
+            disabled={busy}
+            onClick={() => void deleteResolved()}
+          >
+            Delete {resolvedCount} Resolved
+          </button>
+        )}
       </div>
 
       <div className="annotate-body">
@@ -831,7 +870,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
                       if (el) cardRefs.current.set(a.id, el);
                       else cardRefs.current.delete(a.id);
                     }}
-                    className={`comment-card${a.id === activeId ? " active" : ""}${cardsPlaced ? " placed" : ""}`}
+                    className={`comment-card${a.id === activeId ? " active" : ""}${activeId && a.id !== activeId ? " backgrounded" : ""}${cardsPlaced ? " placed" : ""}`}
                     style={
                       cardTops[a.id] !== undefined
                         ? { top: cardTops[a.id] }
