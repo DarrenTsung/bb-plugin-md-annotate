@@ -470,6 +470,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const docRef = useRef<HTMLDivElement>(null);
   // The comment margin: cards are absolutely positioned inside it, level with
@@ -510,6 +511,41 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // The host's file-opener pane doesn't always constrain our height — when it
+  // sizes to content, .annotate-scroll never engages and the host scrolls the
+  // whole surface, header included. Clamp the root to the visible viewport so
+  // the internal scroller always owns the scrolling.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    let raf = 0;
+    const apply = () => {
+      // Clear first so the measurement reflects the content's real demand
+      // (both writes land in one task, so nothing paints in between).
+      const prev = root.style.height;
+      root.style.height = "";
+      const top = root.getBoundingClientRect().top;
+      const avail = Math.max(240, window.innerHeight - top);
+      const next = root.getBoundingClientRect().height > avail + 1 ? `${avail}px` : "";
+      if (next !== prev) root.style.height = next;
+      else root.style.height = prev;
+    };
+    const schedule = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(apply);
+    };
+    apply();
+    window.addEventListener("resize", schedule);
+    const ro = new ResizeObserver(schedule);
+    ro.observe(document.documentElement);
+    if (root.parentElement) ro.observe(root.parentElement);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", schedule);
+      ro.disconnect();
+    };
+  }, []);
 
   // Live updates: annotation changes broadcast by the server, plus polling
   // for external edits (the agent editing the doc while reviewing).
@@ -885,7 +921,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   }, [selection]);
 
   return (
-    <div className="annotate-root">
+    <div className="annotate-root" ref={rootRef}>
       <div className="annotate-header">
         <div className="annotate-file">
           <span className="annotate-filename" title={state?.absolutePath}>
