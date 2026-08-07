@@ -155,6 +155,41 @@ async function checkAligned(label, id) {
   check(clamp === "3", "inactive comment text clamps to 3 lines", `clamp=${clamp}`);
 }
 
+// 3b. Hovering a highlight echoes onto its card: a resolved card un-dims,
+// an open card gets the hovered lift; moving off clears both.
+{
+  const resolvedThread = page.locator(`.comment-card[data-thread-id="${ids.resolved}"] .comment-thread`);
+  const restOpacity = parseFloat(await resolvedThread.evaluate((el) => getComputedStyle(el).opacity));
+  await page.locator(`mark.annotation-highlight[data-annotation-id="${ids.resolved}"]`).first().hover();
+  await page.waitForTimeout(250);
+  const hoverOpacity = parseFloat(await resolvedThread.evaluate((el) => getComputedStyle(el).opacity));
+  check(
+    restOpacity < 0.6 && hoverOpacity > 0.85,
+    "hovering resolved highlight un-dims its card",
+    `rest=${restOpacity} hover=${hoverOpacity}`,
+  );
+  await page.locator(`mark.annotation-highlight[data-annotation-id="${ids.sabotage}"]`).first().hover();
+  await page.waitForTimeout(150);
+  const openHovered = await page.locator(`.comment-card.hovered[data-thread-id="${ids.sabotage}"]`).count();
+  check(openHovered === 1, "hovering open highlight lifts its card");
+  await page.locator(".md-doc h1").hover();
+  await page.waitForTimeout(150);
+  const anyHovered = await page.locator(".comment-card.hovered").count();
+  check(anyHovered === 0, "moving off the highlight clears the hover echo");
+
+  // The mirror: hovering a card lights its highlight in the doc.
+  await page.locator(`.comment-card[data-thread-id="${ids.sabotage}"]`).hover();
+  await page.waitForTimeout(150);
+  const markLit = await page
+    .locator(`mark.annotation-highlight.hovered[data-annotation-id="${ids.sabotage}"]`)
+    .count();
+  check(markLit >= 1, "hovering a card lights its highlight");
+  await page.locator(".md-doc h1").hover();
+  await page.waitForTimeout(150);
+  const anyLit = await page.locator("mark.annotation-highlight.hovered").count();
+  check(anyLit === 0, "moving off the card clears the highlight echo");
+}
+
 // 4. Clicking a highlight activates its card, pinned level with the mark;
 // focused mode hides every other card; marks all survive.
 {

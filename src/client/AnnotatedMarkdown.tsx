@@ -450,6 +450,11 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   const [state, setState] = useState<FileState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
+  // The annotation whose highlight the pointer is over — its card echoes the
+  // hover so the eye can find the conversation before committing to a click.
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  // And the mirror image: the card the pointer is over lights its highlight.
+  const [cardHoverId, setCardHoverId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -559,8 +564,9 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
       el.querySelectorAll("mark.annotation-highlight[data-annotation-id]"),
     )) {
       m.classList.toggle("active", m.getAttribute("data-annotation-id") === activeId);
+      m.classList.toggle("hovered", m.getAttribute("data-annotation-id") === cardHoverId);
     }
-  }, [activeId, html, state, selection]);
+  }, [activeId, cardHoverId, html, state, selection]);
 
   // Re-layout when any card's size settles differently than measured — the
   // reply form animates open, so the height at effect time undershoots.
@@ -662,6 +668,25 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     };
     el.addEventListener("click", onClick);
     return () => el.removeEventListener("click", onClick);
+  }, [html]);
+
+  // Hovering a highlight echoes onto its comment card in the margin.
+  useEffect(() => {
+    const el = docRef.current;
+    if (!el) return;
+    const onOver = (e: MouseEvent) => {
+      const mark = (e.target as HTMLElement).closest?.(
+        "mark.annotation-highlight[data-annotation-id]",
+      );
+      setHoveredId(mark?.getAttribute("data-annotation-id") ?? null);
+    };
+    const onLeave = () => setHoveredId(null);
+    el.addEventListener("mouseover", onOver);
+    el.addEventListener("mouseleave", onLeave);
+    return () => {
+      el.removeEventListener("mouseover", onOver);
+      el.removeEventListener("mouseleave", onLeave);
+    };
   }, [html]);
   const createAnnotation = useCallback(
     async (text: string) => {
@@ -870,7 +895,9 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
                       if (el) cardRefs.current.set(a.id, el);
                       else cardRefs.current.delete(a.id);
                     }}
-                    className={`comment-card${a.id === activeId ? " active" : ""}${activeId && a.id !== activeId ? " backgrounded" : ""}${cardsPlaced ? " placed" : ""}`}
+                    className={`comment-card${a.id === activeId ? " active" : ""}${activeId && a.id !== activeId ? " backgrounded" : ""}${a.id === hoveredId && a.id !== activeId ? " hovered" : ""}${cardsPlaced ? " placed" : ""}`}
+                    onMouseEnter={() => setCardHoverId(a.id)}
+                    onMouseLeave={() => setCardHoverId((cur) => (cur === a.id ? null : cur))}
                     style={
                       cardTops[a.id] !== undefined
                         ? { top: cardTops[a.id] }
