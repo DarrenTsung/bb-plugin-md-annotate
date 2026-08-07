@@ -673,27 +673,6 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     [rpc, path, sourceMemo, load, activeId],
   );
 
-  const linkThread = useCallback(
-    async (threadId: string | null) => {
-      setBusy(true);
-      try {
-        // The picker is a single target: link the new one, unlink the old.
-        const current = state?.links?.[0]?.threadId;
-        if (current && current !== threadId) {
-          await rpc.call("unlinkThread", { path, source: sourceMemo, threadId: current });
-        }
-        if (threadId) {
-          const res = await rpc.call("linkThread", { path, source: sourceMemo, threadId });
-          if (!res.ok) toast.error(res.error ?? "Failed to link thread");
-        }
-        await load();
-      } finally {
-        setBusy(false);
-      }
-    },
-    [rpc, path, sourceMemo, state?.links, load],
-  );
-
   const pendingCount = useMemo(
     () => state?.annotations?.filter(pendingNeedsReply).length ?? 0,
     [state?.annotations],
@@ -718,33 +697,9 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
           </span>
           {error ? (
             <span className="annotate-error">{error}</span>
-          ) : (
-            <span className="annotate-pending">
-              {pendingCount > 0 ? `${pendingCount} pending` : "no pending"}
-            </span>
-          )}
-        </div>
-
-        <div className="annotate-header-actions">
-          <label className="annotate-thread-label">
-            Send to:
-            <select
-              className="annotate-thread-select"
-              value={state?.links?.[0]?.threadId ?? ""}
-              disabled={busy}
-              onChange={(e) => void linkThread(e.target.value || null)}
-            >
-              <option value="">— not linked —</option>
-              {state?.threadOptions?.map((t) => (
-                <option key={t.threadId} value={t.threadId}>
-                  {t.title}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="button" className="annotation-btn" onClick={() => void load()} title="Reload">
-            ⟳
-          </button>
+          ) : pendingCount > 0 ? (
+            <span className="annotate-pending">{pendingCount} pending</span>
+          ) : null}
         </div>
       </div>
 

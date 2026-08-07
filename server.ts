@@ -16,7 +16,7 @@ import { z } from "zod";
 import { AnnotationStore, MIGRATIONS } from "./src/store.js";
 import { Queue, type QueueOutput } from "./src/queue.js";
 import { resolveFileKey, resolveSource, readResolved, type ResolvedFile } from "./src/resolve.js";
-import type { Annotation, AnnotateSource, CommentKind, FileLink, ThreadOption } from "./src/types.js";
+import type { Annotation, AnnotateSource, CommentKind, FileLink } from "./src/types.js";
 
 // ---------------------------------------------------------------------------
 // Schemas — shared between the rpc contract and store-side validation.
@@ -58,7 +58,6 @@ const annotationSchema = z.object({
 });
 
 const linkSchema = z.object({ threadId: z.string(), title: z.string() });
-const threadOptionSchema = z.object({ threadId: z.string(), title: z.string() });
 
 const fileInput = z.object({ path: z.string().min(1), source: sourceSchema }).strict();
 
@@ -74,7 +73,6 @@ export const rpcContract = defineRpcContract({
       rawMarkdown: z.string().optional(),
       annotations: z.array(annotationSchema).optional(),
       links: z.array(linkSchema).optional(),
-      threadOptions: z.array(threadOptionSchema).optional(),
     }),
   },
   createAnnotation: {
@@ -121,32 +119,9 @@ export const rpcContract = defineRpcContract({
     input: fileInput.extend({ annotationId: z.string().min(1) }),
     output: z.object({ ok: z.boolean(), error: z.string().optional() }),
   },
-  linkThread: {
-    input: fileInput.extend({ threadId: z.string().min(1) }),
-    output: z.object({ ok: z.boolean(), error: z.string().optional(), links: z.array(linkSchema).optional() }),
-  },
-  unlinkThread: {
-    input: fileInput.extend({ threadId: z.string().min(1) }),
-    output: z.object({ ok: z.boolean(), error: z.string().optional(), links: z.array(linkSchema).optional() }),
-  },
-  createReviewThread: {
-    input: fileInput.extend({ projectId: z.string().min(1) }),
-    output: z.object({ ok: z.boolean(), error: z.string().optional(), threadId: z.string().optional() }),
-  },
 });
 
 type RpcHandlers = PluginRpcHandlers<typeof rpcContract>;
-
-const REVIEW_THREAD_PROMPT = `You are the review thread for markdown documents annotated with MD Annotate.
-
-Annotations (comments and questions on selected text) queue to this thread. Work through them one at a time:
-- \`annotations_status\` — list pending annotations.
-- \`annotations_next\` — take the next one (oldest first). It prints the file, the selected text with surrounding context, and the comment thread.
-- \`annotations_reply\` — put your full answer here (annotationId, text, resolve: true when fully addressed). The user reads it in the annotation UI, not this chat.
-- \`annotations_resolve\` — close an annotation after replying.
-- \`annotations_show\` — re-read an annotation at any time.
-
-Questions are answer-only: never edit the document for them. For comments you may edit the document to address them and say what you changed in the reply. Do not take unrelated actions unless the user asks.`;
 
 // ---------------------------------------------------------------------------
 
@@ -204,19 +179,6 @@ export default async function plugin(bb: BbPluginApi) {
     return Promise.all(ids.map(async (threadId) => ({ threadId, title: await threadTitle(threadId) })));
   }
 
-  async function threadOptionsFor(projectId: string | null): Promise<ThreadOption[]> {
-    if (!projectId) return [];
-    try {
-      const threads = await bb.sdk.threads.list({ projectId, limit: 30 });
-      return threads.map((t) => ({
-        threadId: t.id,
-        title: t.title ?? t.titleFallback ?? t.id,
-      }));
-    } catch {
-      return [];
-    }
-  }
-
   /** Re-anchor + return the file's full state for the UI. */
   async function loadState(resolved: ResolvedFile, content: string) {
     const changed = store.reanchor(resolved.fileKey, content);
@@ -228,7 +190,6 @@ export default async function plugin(bb: BbPluginApi) {
       rawMarkdown: content,
       annotations: store.listAnnotations(resolved.fileKey),
       links: await linksWithTitles(resolved.fileKey),
-      threadOptions: await threadOptionsFor(resolved.projectId),
     };
   }
 
@@ -292,8 +253,8 @@ export default async function plugin(bb: BbPluginApi) {
         resolved = await resolveFile(path, source);
         const content = await readResolved(bb.sdk, resolved);
         // The file reviews in the thread it is opened from: link it to the
-        // current thread immediately so "Send to:" shows it and comments
-        // queue here without any extra click.
+        // current thread immediately so comments queue here without any
+        // extra click.
         if (source.threadId) {
           store.linkFile(resolved.fileKey, source.threadId, resolved.displayPath, source.projectId);
         }
@@ -325,8 +286,7 @@ export default async function plugin(bb: BbPluginApi) {
           endOffset,
         }, source.threadId);
 
-        // Route to the thread the doc is open in (the opener also allows
-        // choosing another thread explicitly).
+        // Route to the thread the doc is open in.
         if (source.threadId) {
           store.linkFile(resolved.fileKey, source.threadId, resolved.displayPath, source.projectId);
         }
@@ -391,48 +351,6 @@ export default async function plugin(bb: BbPluginApi) {
       }
     },
 
-    async linkThread({ path, source, threadId }) {
-      try {
-        const resolved = await resolveFile(path, source);
-        store.linkFile(resolved.fileKey, threadId, resolved.displayPath, source.projectId);
-        broadcast(resolved.fileKey);
-        return { ok: true, links: await linksWithTitles(resolved.fileKey) };
-      } catch (err) {
-        return { ok: false, error: errMsg(err) };
-      }
-    },
-
-    async unlinkThread({ path, source, threadId }) {
-      try {
-        const resolved = await resolveFile(path, source);
-        store.unlinkFile(resolved.fileKey, threadId);
-        broadcast(resolved.fileKey);
-        return { ok: true, links: await linksWithTitles(resolved.fileKey) };
-      } catch (err) {
-        return { ok: false, error: errMsg(err) };
-      }
-    },
-
-    async createReviewThread({ path, source, projectId }) {
-      try {
-        const resolved = await resolveFile(path, source);
-        const environment = source.environmentId
-          ? { type: "reuse" as const, environmentId: source.environmentId }
-          : { type: "project-default" as const };
-        const thread = await bb.sdk.threads.spawn({
-          projectId,
-          environment,
-          title: `Review: ${resolved.displayPath}`,
-          prompt: REVIEW_THREAD_PROMPT,
-          visibility: "visible",
-        });
-        store.linkFile(resolved.fileKey, thread.id, resolved.displayPath, projectId);
-        broadcast(resolved.fileKey);
-        return { ok: true, threadId: thread.id };
-      } catch (err) {
-        return { ok: false, error: errMsg(err) };
-      }
-    },
   };
 
   bb.rpc.register(rpcContract, handlers);

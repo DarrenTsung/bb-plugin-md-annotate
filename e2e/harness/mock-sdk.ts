@@ -102,7 +102,6 @@ const state = () => ({
   rawMarkdown: rawDoc,
   annotations: JSON.parse(JSON.stringify(annotations)),
   links: [{ threadId: "thr_demo", title: "Demo thread" }],
-  threadOptions: [{ threadId: "thr_demo", title: "Demo thread" }],
 });
 
 const callLog: Array<{ method: string; args: any }> = [];
@@ -155,9 +154,6 @@ const rpc = {
         if (i >= 0) annotations.splice(i, 1);
         return { ok: true };
       }
-      case "linkThread":
-      case "unlinkThread":
-        return { ok: true };
       default:
         return { ok: false, error: `unmocked rpc: ${method}` };
     }

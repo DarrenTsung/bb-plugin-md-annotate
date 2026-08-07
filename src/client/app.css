@@ -64,32 +64,6 @@
   color: var(--destructive);
 }
 
-.annotate-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-}
-
-.annotate-thread-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-
-.annotate-thread-select {
-  max-width: 220px;
-  font-size: 12px;
-  height: 28px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--background);
-  color: var(--foreground);
-  padding: 0 6px;
-}
-
 .annotate-body {
   display: flex;
   flex: 1;
@@ -333,22 +307,6 @@ mark.pending-highlight {
 }
 
 /* ---- buttons (ported from md-annotate's .btn family) --------------------- */
-
-.annotation-btn {
-  font-size: 12px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 5px;
-  border: 1px solid var(--ma-border);
-  background: var(--ma-bg);
-  color: var(--ma-text);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.annotation-btn:hover:not(:disabled) { background: var(--ma-bg-secondary); }
-.annotation-btn:disabled { opacity: 0.5; cursor: default; }
 
 .btn {
   display: inline-flex;

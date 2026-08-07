@@ -82,12 +82,6 @@ export interface FileLink {
   title: string;
 }
 
-/** A candidate thread the user can route annotations to. */
-export interface ThreadOption {
-  threadId: string;
-  title: string;
-}
-
 /** Result of the frontend's initial load. */
 export interface FileState {
   ok: boolean;
@@ -101,6 +95,4 @@ export interface FileState {
   annotations?: Annotation[];
   /** Threads this file is currently linked to (annotations queue to them). */
   links?: FileLink[];
-  /** Candidate threads to route annotations to. */
-  threadOptions?: ThreadOption[];
 }
