@@ -117,11 +117,7 @@ async function checkAligned(label, id) {
 {
   await page.waitForTimeout(300);
   const boxes = await cardBoxes();
-  check(boxes.length === 5, `five cards visible (resolved hidden as ghost)`, `got ${boxes.length}`);
-  const ghostOpacity = await page
-    .locator(`.comment-card[data-thread-id="${ids.resolved}"]`)
-    .evaluate((el) => getComputedStyle(el).opacity);
-  check(ghostOpacity === "0", "resolved card is a hidden ghost at rest", `opacity=${ghostOpacity}`);
+  check(boxes.length === 6, `all six cards placed`, `got ${boxes.length}`);
   await checkNoOverlap("resting layout");
 }
 
@@ -167,20 +163,11 @@ async function checkAligned(label, id) {
   await page.locator(`mark.annotation-highlight[data-annotation-id="${ids.resolved}"]`).first().hover();
   await page.waitForTimeout(250);
   const hoverOpacity = parseFloat(await resolvedThread.evaluate((el) => getComputedStyle(el).opacity));
-  const wrapperOpacity = await page
-    .locator(`.comment-card[data-thread-id="${ids.resolved}"]`)
-    .evaluate((el) => getComputedStyle(el).opacity);
   check(
-    restOpacity < 0.6 && hoverOpacity > 0.85 && wrapperOpacity === "1",
-    "hovering resolved highlight reveals and un-dims its card",
-    `rest=${restOpacity} hover=${hoverOpacity} wrapper=${wrapperOpacity}`,
+    restOpacity < 0.6 && hoverOpacity > 0.85,
+    "hovering resolved highlight un-dims its card",
+    `rest=${restOpacity} hover=${hoverOpacity}`,
   );
-  await page.locator(".md-doc h1").hover();
-  await page.waitForTimeout(600);
-  const reGhosted = await page
-    .locator(`.comment-card[data-thread-id="${ids.resolved}"]`)
-    .evaluate((el) => getComputedStyle(el).opacity);
-  check(reGhosted === "0", "resolved card hides again after the hover ends", `opacity=${reGhosted}`);
   await page.locator(`mark.annotation-highlight[data-annotation-id="${ids.sabotage}"]`).first().hover();
   await page.waitForTimeout(150);
   const openHovered = await page.locator(`.comment-card.hovered[data-thread-id="${ids.sabotage}"]`).count();
@@ -244,7 +231,7 @@ async function checkAligned(label, id) {
   await page.locator(".md-doc p").first().click({ position: { x: 5, y: 5 } });
   await page.waitForTimeout(400);
   const atRest = await cardBoxes();
-  check(atRest.length === 5, "deactivating restores the open cards", `visible=${atRest.length}`);
+  check(atRest.length === 6, "deactivating restores all cards", `visible=${atRest.length}`);
   await page.locator(`.comment-card[data-thread-id="${ids.longThread}"]`).click();
   await page.waitForTimeout(400);
   const card = page.locator(`.comment-card[data-thread-id="${ids.longThread}"]`);
@@ -276,10 +263,9 @@ async function checkAligned(label, id) {
   check(visible.length === 1 && visible[0].id === ids.resolved, "focused resolved card is the only one visible", `visible=${visible.length}`);
 }
 
-// 7. Clicking plain text deactivates; layout returns to rest. (The wait
-// covers the resolved card's reveal grace period + fade back to ghost.)
+// 7. Clicking plain text deactivates; layout returns to rest.
 await page.locator(".md-doc p").first().click({ position: { x: 5, y: 5 } });
-await page.waitForTimeout(900);
+await page.waitForTimeout(400);
 {
   const active = await page.locator(".comment-thread.active").count();
   check(active === 0, "click on plain text deactivates");

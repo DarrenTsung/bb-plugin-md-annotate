@@ -455,10 +455,6 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   // And the mirror image: the card the pointer is over lights its highlight.
   const [cardHoverId, setCardHoverId] = useState<string | null>(null);
-  // Resolved cards are hidden ghosts until hovered. The reveal lingers a
-  // beat after the hover ends so the pointer can travel from the highlight
-  // to the card without it vanishing underneath.
-  const [revealId, setRevealId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -623,40 +619,29 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
       .sort((x, y) => x.anchor - y.anchor);
 
     const GAP = 10;
-    // Resolved (non-active) cards are hidden ghosts: they pin exactly at
-    // their anchor and take no slot in the collision layout, so the open
-    // conversations get the margin space. A revealed ghost floats above its
-    // neighbors instead of pushing them.
-    const ghosts = new Set(
-      anns.filter((a) => a.status === "resolved" && a.id !== activeId).map((a) => a.id),
-    );
-    const flow = entries.filter((e) => !ghosts.has(e.id));
-    const heights = flow.map((e) => cardRefs.current.get(e.id)?.offsetHeight ?? 0);
-    const tops: number[] = new Array(flow.length);
-    const activeIdx = flow.findIndex((e) => e.id === activeId);
+    const heights = entries.map((e) => cardRefs.current.get(e.id)?.offsetHeight ?? 0);
+    const tops: number[] = new Array(entries.length);
+    const activeIdx = entries.findIndex((e) => e.id === activeId);
     if (activeIdx >= 0) {
-      tops[activeIdx] = flow[activeIdx].anchor;
+      tops[activeIdx] = entries[activeIdx].anchor;
       for (let i = activeIdx - 1; i >= 0; i--) {
-        tops[i] = Math.min(flow[i].anchor, tops[i + 1] - heights[i] - GAP);
+        tops[i] = Math.min(entries[i].anchor, tops[i + 1] - heights[i] - GAP);
       }
-      for (let i = activeIdx + 1; i < flow.length; i++) {
-        tops[i] = Math.max(flow[i].anchor, tops[i - 1] + heights[i - 1] + GAP);
+      for (let i = activeIdx + 1; i < entries.length; i++) {
+        tops[i] = Math.max(entries[i].anchor, tops[i - 1] + heights[i - 1] + GAP);
       }
     } else {
       let prevBottom = -Infinity;
-      for (let i = 0; i < flow.length; i++) {
-        tops[i] = Math.max(flow[i].anchor, prevBottom + GAP);
+      for (let i = 0; i < entries.length; i++) {
+        tops[i] = Math.max(entries[i].anchor, prevBottom + GAP);
         prevBottom = tops[i] + heights[i];
       }
     }
 
     const next: Record<string, number> = {};
-    flow.forEach((e, i) => {
+    entries.forEach((e, i) => {
       next[e.id] = Math.max(0, Math.round(tops[i]));
     });
-    for (const e of entries) {
-      if (ghosts.has(e.id)) next[e.id] = Math.max(0, Math.round(e.anchor));
-    }
     const same =
       Object.keys(next).length === Object.keys(cardTops).length &&
       Object.entries(next).every(([k, v]) => cardTops[k] === v);
@@ -703,16 +688,6 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
       el.removeEventListener("mouseleave", onLeave);
     };
   }, [html]);
-
-  const wantReveal = hoveredId ?? cardHoverId;
-  useEffect(() => {
-    if (wantReveal) {
-      setRevealId(wantReveal);
-      return;
-    }
-    const t = window.setTimeout(() => setRevealId(null), 300);
-    return () => window.clearTimeout(t);
-  }, [wantReveal]);
   const createAnnotation = useCallback(
     async (text: string) => {
       if (!selection) return false;
@@ -912,10 +887,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
               {(state?.annotations ?? [])
                 .slice()
                 .sort((a, b) => a.startOffset - b.startOffset)
-                .map((a) => {
-                  const ghost =
-                    a.status === "resolved" && a.id !== activeId && a.id !== revealId;
-                  return (
+                .map((a) => (
                   <div
                     key={a.id}
                     data-thread-id={a.id}
@@ -923,7 +895,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
                       if (el) cardRefs.current.set(a.id, el);
                       else cardRefs.current.delete(a.id);
                     }}
-                    className={`comment-card${a.id === activeId ? " active" : ""}${activeId && a.id !== activeId ? " backgrounded" : ""}${a.id === hoveredId && a.id !== activeId ? " hovered" : ""}${ghost ? " resolved-ghost" : ""}${a.status === "resolved" && !ghost && a.id !== activeId ? " revealed" : ""}${cardsPlaced ? " placed" : ""}`}
+                    className={`comment-card${a.id === activeId ? " active" : ""}${activeId && a.id !== activeId ? " backgrounded" : ""}${a.id === hoveredId && a.id !== activeId ? " hovered" : ""}${cardsPlaced ? " placed" : ""}`}
                     onMouseEnter={() => setCardHoverId(a.id)}
                     onMouseLeave={() => setCardHoverId((cur) => (cur === a.id ? null : cur))}
                     style={
@@ -947,8 +919,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
                       busy={busy}
                     />
                   </div>
-                  );
-                })}
+                ))}
             </div>
           </div>
         </div>

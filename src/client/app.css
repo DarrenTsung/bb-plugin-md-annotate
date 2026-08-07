@@ -425,19 +425,6 @@ mark.pending-highlight {
   visibility: hidden;
   pointer-events: none;
 }
-/* Open conversations get the margin: resolved cards are invisible ghosts
-   pinned at their highlight, fading in above their neighbors on hover
-   (of the highlight or of the card's spot). */
-.comment-card.resolved-ghost {
-  opacity: 0;
-  pointer-events: none;
-}
-.comment-card.revealed {
-  z-index: 3;
-}
-.comment-card.revealed .comment-thread {
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
-}
 /* One hover treatment, from either side: hovering the card directly and
    hovering its highlight in the doc (.hovered) look identical — a dimmed
    resolved card comes back to full strength, an open one gets a gentle
