@@ -53,18 +53,9 @@ npm run build            # bb plugin build . → dist/
 bb plugin dev            # watch + reload loop (run where the bb server can see the dir)
 ```
 
-## Notes / scope vs. the original
+## Notes
 
-- **Storage**: md-annotate used sidecar `<file>.annotations.json` files; this
-  port stores annotations in the plugin's SQLite DB keyed by
-  `hostId:absPath`, so the workspace stays clean. The trade-off: annotations
-  don't travel with the file if it moves.
-- **Agent transport**: iTerm AppleScript became `bb.sdk.threads.send` +
-  native tools; the per-session `$ITERM_SESSION_ID` routing became file→thread
-  links.
-- **Not ported**: Mermaid-diagram label targeting, embedded-HTML widget
-  annotations, `<!-- @actions: -->` buttons, syntax highlighting, version
-  history/diff overlay. The pieces that are ported (offsets, highlight
-  injection, re-anchoring, queue semantics) are kept close to the original so
-  upstream fixes flow through.
-- Thread-storage files are not annotatable yet (workspace + host files are).
+- Annotations live in the plugin's SQLite DB (keyed by file path), not in
+  the file — the workspace stays clean, but annotations don't travel with a
+  file if it moves.
+- Workspace and host files are annotatable; thread-storage files aren't yet.
