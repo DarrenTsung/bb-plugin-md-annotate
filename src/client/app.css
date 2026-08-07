@@ -414,13 +414,18 @@ mark.pending-highlight {
   visibility: hidden;
   pointer-events: none;
 }
-/* Hovering a highlight in the doc echoes onto its card: a dimmed resolved
-   card comes back to full strength, an open one gets a gentle lift. */
-.comment-card.hovered .comment-thread {
+/* One hover treatment, from either side: hovering the card directly and
+   hovering its highlight in the doc (.hovered) look identical — a dimmed
+   resolved card comes back to full strength, an open one gets a gentle
+   lift. */
+.comment-card.hovered .comment-thread,
+.comment-card:hover:not(.active) .comment-thread {
   border-color: color-mix(in oklab, var(--ma-primary) 35%, var(--ma-border));
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+  background: var(--ma-bg-secondary);
 }
-.comment-card.hovered .comment-thread.resolved {
+.comment-card.hovered .comment-thread.resolved,
+.comment-card:hover:not(.active) .comment-thread.resolved {
   opacity: 0.95;
 }
 .comment-card .comment-thread {
@@ -450,15 +455,12 @@ mark.pending-highlight {
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.comment-thread:hover { background: var(--ma-bg-secondary); }
-
 .comment-thread.active {
   background: var(--ma-primary-light);
   border-left-color: var(--ma-primary);
 }
 
 .comment-thread.resolved { opacity: 0.5; }
-.comment-thread.resolved:hover,
 .comment-thread.resolved.active { opacity: 0.9; }
 .comment-thread.resolved .comment-quote { text-decoration: line-through; }
 

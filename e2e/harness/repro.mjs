@@ -188,6 +188,24 @@ async function checkAligned(label, id) {
   await page.waitForTimeout(150);
   const anyLit = await page.locator("mark.annotation-highlight.hovered").count();
   check(anyLit === 0, "moving off the card clears the highlight echo");
+
+  // Hovering the card and hovering the highlight style the card identically.
+  const threadStyle = () =>
+    page
+      .locator(`.comment-card[data-thread-id="${ids.sabotage}"] .comment-thread`)
+      .evaluate((el) => {
+        const cs = getComputedStyle(el);
+        return [cs.borderColor, cs.boxShadow, cs.backgroundColor, cs.opacity].join("|");
+      });
+  await page.locator(`mark.annotation-highlight[data-annotation-id="${ids.sabotage}"]`).first().hover();
+  await page.waitForTimeout(400);
+  const viaMark = await threadStyle();
+  await page.locator(`.comment-card[data-thread-id="${ids.sabotage}"]`).hover();
+  await page.waitForTimeout(400);
+  const viaCard = await threadStyle();
+  check(viaMark === viaCard, "card hover and highlight hover style the card the same", viaMark === viaCard ? "" : `mark=${viaMark} card=${viaCard}`);
+  await page.locator(".md-doc h1").hover();
+  await page.waitForTimeout(150);
 }
 
 // 4. Clicking a highlight activates its card, pinned level with the mark;
