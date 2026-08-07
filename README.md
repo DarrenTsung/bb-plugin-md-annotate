@@ -2,8 +2,8 @@
 
 Google Docs-style inline annotations for markdown files, queued to a bb agent
 that answers them **one at a time**. A port of
-[md-annotate](https://github.com/DarrenTsung/md-annotate) from "standalone
-daemon + iTerm AppleScript" to a bb plugin (SQLite store + native agent tools + a bb thread as the agent).
+[md-annotate](https://github.com/DarrenTsung/md-annotate) from standalone
+daemon + iTerm AppleScript to a bb plugin.
 
 ## What it does
 
