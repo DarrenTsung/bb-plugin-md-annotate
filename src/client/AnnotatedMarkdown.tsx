@@ -271,58 +271,6 @@ function ResolvedCollapsedBody({ annotation: a }: { annotation: Annotation }) {
   );
 }
 
-/**
- * A run of adjacent resolved threads collapsed into one stacked card:
- * "N resolved", click to unfold the members in place. Clicking a member
- * activates that thread (focused mode).
- */
-function ClusterCard(props: {
-  annotations: Annotation[];
-  expanded: boolean;
-  onToggle: () => void;
-  onActivate: (id: string) => void;
-}) {
-  const { annotations, expanded, onToggle, onActivate } = props;
-  return (
-    <div className={`comment-thread resolved cluster${expanded ? " expanded" : " collapsed"}`} tabIndex={0}>
-      <div className="cluster-summary" onClick={onToggle}>
-        <CheckIcon className="collapsed-check" size={14} />
-        <span className="cluster-count">{annotations.length} resolved</span>
-        <svg
-          className={`cluster-chevron${expanded ? " open" : ""}`}
-          width="12"
-          height="12"
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.75"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M6 4L10 8L6 12" />
-        </svg>
-      </div>
-      {expanded && (
-        <div className="cluster-members">
-          {annotations.map((a) => (
-            <div
-              key={a.id}
-              className="cluster-member"
-              data-annotation-id={a.id}
-              onClick={(e) => {
-                e.stopPropagation();
-                onActivate(a.id);
-              }}
-            >
-              <ResolvedCollapsedBody annotation={a} />
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function CommentCard(props: {
   annotation: Annotation;
   active: boolean;
@@ -517,9 +465,6 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   // And the mirror image: the card the pointer is over lights its highlight
   // (all of them, for a cluster card).
   const [cardHoverKey, setCardHoverKey] = useState<string | null>(null);
-  // Adjacent resolved threads collapse into one stacked card; these are the
-  // stacks the user has clicked open.
-  const [expandedClusters, setExpandedClusters] = useState<Record<string, boolean>>({});
   // Header search: filters the margin cards and scrolls the doc to the
   // topmost match while typing.
   const [query, setQuery] = useState("");
@@ -600,12 +545,10 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   const { selection, clearSelection } = useTextSelection(scrollRef, state?.rawMarkdown ?? "");
 
   // The margin's item list: annotations filtered by the search query, in
-  // document order, with runs of adjacent resolved threads folded into one
-  // cluster item. The active thread never folds — focused mode needs its
-  // own card.
+  // document order, one card each.
   const items = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const anns = (state?.annotations ?? [])
+    return (state?.annotations ?? [])
       .filter(
         (a) =>
           !q ||
@@ -613,37 +556,17 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
           a.comments.some((c) => c.text.toLowerCase().includes(q)),
       )
       .slice()
-      .sort((a, b) => a.startOffset - b.startOffset);
-    const out: Array<{ key: string; anns: Annotation[]; cluster: boolean }> = [];
-    let run: Annotation[] = [];
-    const flush = () => {
-      if (run.length >= 2) out.push({ key: `cluster-${run[0].id}`, anns: run, cluster: true });
-      else for (const a of run) out.push({ key: a.id, anns: [a], cluster: false });
-      run = [];
-    };
-    for (const a of anns) {
-      if (a.status === "resolved" && a.id !== activeId) run.push(a);
-      else {
-        flush();
-        out.push({ key: a.id, anns: [a], cluster: false });
-      }
-    }
-    flush();
-    return out;
-  }, [state?.annotations, activeId, query]);
+      .sort((a, b) => a.startOffset - b.startOffset)
+      .map((a) => ({ key: a.id, anns: [a] as Annotation[] }));
+  }, [state?.annotations, query]);
 
-  // Which margin item echoes a hovered highlight (a clustered thread's hover
-  // lands on its cluster card).
-  const hoverKey = useMemo(() => {
-    if (!hoveredId) return null;
-    return items.find((it) => it.anns.some((a) => a.id === hoveredId))?.key ?? null;
-  }, [hoveredId, items]);
+  const hoverKey = hoveredId;
 
-  // Which highlights light up for the hovered card (all members of a cluster).
-  const litMarkIds = useMemo(() => {
-    const it = items.find((i) => i.key === cardHoverKey);
-    return new Set((it?.anns ?? []).map((a) => a.id));
-  }, [cardHoverKey, items]);
+  // Which highlights light up for the hovered card.
+  const litMarkIds = useMemo(
+    () => new Set(cardHoverKey ? [cardHoverKey] : []),
+    [cardHoverKey],
+  );
 
   // Apply highlight marks (annotations + the in-progress selection) after
   // each render of the doc. One effect for both: applying them separately
@@ -1038,13 +961,12 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
                   <div className="annotation-empty">No comments match “{query.trim()}”.</div>
                 )}
               {items.map((it) => {
-                const single = it.cluster ? null : it.anns[0];
-                const isActive = single !== null && single.id === activeId;
+                const single = it.anns[0];
+                const isActive = single.id === activeId;
                 return (
                   <div
                     key={it.key}
                     data-thread-id={it.key}
-                    {...(it.cluster ? { "data-cluster-size": it.anns.length } : {})}
                     ref={(el) => {
                       if (el) cardRefs.current.set(it.key, el);
                       else cardRefs.current.delete(it.key);
@@ -1058,34 +980,20 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
                         : { top: 0, visibility: "hidden" }
                     }
                   >
-                    {it.cluster ? (
-                      <ClusterCard
-                        annotations={it.anns}
-                        expanded={!!expandedClusters[it.key]}
-                        onToggle={() =>
-                          setExpandedClusters((cur) => ({ ...cur, [it.key]: !cur[it.key] }))
-                        }
-                        onActivate={(id) => {
-                          setActiveId(id);
-                          flashHighlight(id);
-                        }}
-                      />
-                    ) : (
-                      <CommentCard
-                        annotation={single!}
-                        active={isActive}
-                        onActivate={() => {
-                          setActiveId(single!.id);
-                          flashHighlight(single!.id);
-                        }}
-                        onDeactivate={() => setActiveId(null)}
-                        onQuoteClick={() => flashHighlight(single!.id)}
-                        onResolveToggle={resolveToggle}
-                        onDelete={deleteAnnotation}
-                        onReply={addComment}
-                        busy={busy}
-                      />
-                    )}
+                    <CommentCard
+                      annotation={single}
+                      active={isActive}
+                      onActivate={() => {
+                        setActiveId(single.id);
+                        flashHighlight(single.id);
+                      }}
+                      onDeactivate={() => setActiveId(null)}
+                      onQuoteClick={() => flashHighlight(single.id)}
+                      onResolveToggle={resolveToggle}
+                      onDelete={deleteAnnotation}
+                      onReply={addComment}
+                      busy={busy}
+                    />
                   </div>
                 );
               })}

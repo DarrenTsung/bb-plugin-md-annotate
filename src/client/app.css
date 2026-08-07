@@ -628,36 +628,6 @@ mark.pending-highlight {
   padding-left: 20px;
 }
 
-/* A run of adjacent resolved threads stacked into one card. */
-.comment-thread.cluster {
-  padding: 0;
-}
-.cluster-summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  font-size: 11px;
-  color: var(--ma-text-muted);
-  cursor: pointer;
-}
-.cluster-summary:hover { background: var(--ma-bg-secondary); }
-.cluster-count { flex: 1; }
-.cluster-chevron {
-  flex-shrink: 0;
-  transition: transform 0.15s ease;
-}
-.cluster-chevron.open { transform: rotate(90deg); }
-.cluster-member {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 5px 8px;
-  border-top: 1px solid var(--ma-border);
-  cursor: pointer;
-}
-.cluster-member:hover { background: var(--ma-bg-secondary); }
-
 /* ---- comments in a thread ------------------------------------------------ */
 
 .thread-comments {

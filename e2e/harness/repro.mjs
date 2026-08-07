@@ -119,7 +119,7 @@ async function checkAligned(label, id) {
 {
   await page.waitForTimeout(300);
   const boxes = await cardBoxes();
-  check(boxes.length === 7, `seven cards placed (6 singles + 1 cluster)`, `got ${boxes.length}`);
+  check(boxes.length === 8, `all eight cards placed`, `got ${boxes.length}`);
   await checkNoOverlap("resting layout");
 }
 
@@ -233,7 +233,7 @@ async function checkAligned(label, id) {
   await page.locator(".md-doc p").first().click({ position: { x: 5, y: 5 } });
   await page.waitForTimeout(400);
   const atRest = await cardBoxes();
-  check(atRest.length === 7, "deactivating restores all cards", `visible=${atRest.length}`);
+  check(atRest.length === 8, "deactivating restores all cards", `visible=${atRest.length}`);
   await page.locator(`.comment-card[data-thread-id="${ids.longThread}"]`).click();
   await page.waitForTimeout(400);
   const card = page.locator(`.comment-card[data-thread-id="${ids.longThread}"]`);
@@ -275,36 +275,6 @@ await page.waitForTimeout(400);
 }
 await reportMarks("after click on plain text");
 
-// 7b. Adjacent resolved threads collapse into one "2 resolved" cluster;
-// click opens it in place; clicking a member focuses that thread.
-{
-  const cluster = page.locator('.comment-card[data-cluster-size="2"]');
-  check((await cluster.count()) === 1, "adjacent resolved threads form one cluster card");
-  const summary = (await cluster.locator(".cluster-count").textContent())?.trim();
-  check(summary === "2 resolved", "cluster summarizes its size", `text="${summary}"`);
-  check((await cluster.locator(".cluster-member").count()) === 0, "cluster starts folded");
-
-  await cluster.locator(".cluster-summary").click();
-  await page.waitForTimeout(300);
-  const members = await cluster.locator(".cluster-member").count();
-  check(members === 2, "clicking the cluster unfolds both members", `members=${members}`);
-  await checkNoOverlap("layout with cluster open");
-
-  await cluster.locator(`.cluster-member[data-annotation-id="${ids.drawFive}"]`).click();
-  await page.waitForTimeout(400);
-  const focused = await page
-    .locator(`.comment-card[data-thread-id="${ids.drawFive}"] .comment-thread.active.resolved`)
-    .count();
-  const visible = await cardBoxes();
-  check(focused === 1 && visible.length === 1, "clicking a member focuses that thread", `focused=${focused} visible=${visible.length}`);
-
-  await page.locator(".md-doc p").first().click({ position: { x: 5, y: 5 } });
-  await page.waitForTimeout(400);
-  check((await page.locator('.comment-card[data-cluster-size="2"]').count()) === 1, "deactivating re-folds the thread into its cluster");
-  await cluster.locator(".cluster-summary").click(); // fold back for later sections
-  await page.waitForTimeout(300);
-}
-
 // 7c. Header search filters the cards and scrolls the doc to the top match.
 {
   const scrollTopOf = () => page.evaluate(() => document.querySelector(".annotate-scroll").scrollTop);
@@ -330,7 +300,7 @@ await reportMarks("after click on plain text");
   await page.locator(".annotate-search").fill("");
   await page.waitForTimeout(400);
   const restored = await cardBoxes();
-  check(restored.length === 7, "clearing the search restores all cards", `visible=${restored.length}`);
+  check(restored.length === 8, "clearing the search restores all cards", `visible=${restored.length}`);
   await page.evaluate(() => document.querySelector(".annotate-scroll").scrollTo(0, 0));
   await page.waitForTimeout(300);
 }
@@ -455,7 +425,8 @@ await checkNoOverlap("final layout");
   await page.waitForTimeout(500);
   const gone =
     (await page.locator(`.comment-card[data-thread-id="${ids.resolved}"]`).count()) +
-    (await page.locator('.comment-card[data-cluster-size]').count());
+    (await page.locator(`.comment-card[data-thread-id="${ids.drawFive}"]`).count()) +
+    (await page.locator(`.comment-card[data-thread-id="${ids.clamToken}"]`).count());
   const marksNow = await markCount();
   const btnGone = await page.locator(".delete-resolved-btn").count();
   check(
