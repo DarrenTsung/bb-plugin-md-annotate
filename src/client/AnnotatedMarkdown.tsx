@@ -34,7 +34,15 @@ function SelectionPopover(props: {
   const { selectionTop, selectionBottom, selectionLeft, selectedText, scrollRef, onSubmit, onCancel, busy } = props;
   const [text, setText] = useState("");
   const popoverRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number; below: boolean } | null>(null);
+
+  // autoFocus fires while the popover is still visibility: hidden (before the
+  // placement pass), and a hidden element silently refuses focus — so focus
+  // explicitly once it is placed.
+  useEffect(() => {
+    if (pos) textareaRef.current?.focus();
+  }, [pos !== null]);
 
   // Place the popover BELOW the selected text so it never covers what the
   // user is commenting on. Flip above when there is no room below, and clamp
@@ -76,7 +84,7 @@ function SelectionPopover(props: {
         “{selectedText.length > 50 ? selectedText.slice(0, 47) + "..." : selectedText}”
       </div>
       <textarea
-        autoFocus
+        ref={textareaRef}
         className="annotation-textarea"
         placeholder="Add a comment…"
         value={text}

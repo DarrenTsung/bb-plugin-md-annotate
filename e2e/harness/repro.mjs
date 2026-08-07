@@ -143,6 +143,13 @@ await page.mouse.move(box.x + 160, box.y + 8, { steps: 6 });
 await page.mouse.up();
 await page.waitForTimeout(400);
 console.log("popover visible:", await page.locator(".annotation-popover").isVisible().catch(() => false));
+{
+  const focused = await page.evaluate(
+    () => document.activeElement?.classList?.contains("annotation-textarea") ?? false,
+  );
+  if (!focused) failed = true;
+  console.log(`${focused ? "PASS" : "FAIL"} popover textarea auto-focused`);
+}
 console.log("marks with pending:", await markCount(), "+pending:", await page.locator("mark.pending-highlight").count());
 // Dismiss by clicking outside the doc+popover (the sidebar header).
 await page.locator(".annotation-sidebar-title").click();
