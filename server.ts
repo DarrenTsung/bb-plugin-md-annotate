@@ -369,7 +369,7 @@ export default async function plugin(bb: BbPluginApi) {
       name: def.name,
       description: def.description,
       instructions: def.instructions,
-      experimental_statusLabels: def.labels,
+      presentation: def.labels ? { label: def.labels } : undefined,
       parameters: def.parameters,
       async execute(params, ctx) {
         if (!ctx.threadId) {
