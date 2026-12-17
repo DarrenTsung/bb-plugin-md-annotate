@@ -35,6 +35,38 @@ selected text. When linked to this thread, they queue here for you to answer
   replied or resolved. `annotations_show <id>` reprints an annotation at any
   time without changing its state.
 
+## Document review
+
+A document review is one request. Its first line is the whole line below, with
+the document path in place of PATH. It is not a ping, and the one-at-a-time
+queue does not apply. Match that whole first line, including the path and the
+closing period. A shorter prefix such as `Review annotations on ` is not this
+request.
+
+    Review annotations on `PATH`.
+
+For that request:
+
+- Answer only the reply ids. Use `annotations_show` and `annotations_reply`.
+  Do not call `annotations_next`, `annotations_start`, or `annotations_resolve`.
+  Do not mark an annotation in progress. Other documents linked to this thread
+  stay on the normal queue.
+- Read each reply id before replying. Skip a reply id whose latest comment is
+  already the agent's. Answer a newer user comment.
+- Put the full answer in `annotations_reply` and pass `resolve: false`. Leave
+  the annotation open.
+- You may call `annotations_show` on a do-not-reply id only to read the user's
+  wording. Do not reply to those ids.
+- Questions stay answer-only: do not edit the document. A comment may still be
+  addressed by an edit; say what you changed in the reply.
+- End with exactly one chat message, in the language of the user comments on
+  this thread's open annotations of this document, including the do-not-reply
+  ids. If there are no such user comments, write that message in English.
+  Do not repeat each reply in the chat.
+
+Any other request still goes one at a time. Outside a document review, pass
+`resolve: true` when the comment is fully addressed.
+
 ## CLI (for scripts and shells)
 
 The same operations exist as `bb annotate` (from a thread context, or with

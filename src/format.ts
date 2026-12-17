@@ -104,6 +104,9 @@ export function formatInstructions(a: Annotation): string {
   parts.push(
     `  - Pass resolve: true when the comment is fully addressed: \`annotations_reply\` with resolve: true.`,
   );
+  parts.push(
+    "  - If this reply is part of a document review, pass resolve: false and do not accept the annotation.",
+  );
   parts.push(SEP);
   return parts.join("\n");
 }

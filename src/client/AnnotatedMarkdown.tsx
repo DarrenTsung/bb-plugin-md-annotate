@@ -4,6 +4,8 @@ import { useBbContext, useRealtime, useRpc } from "@bb/plugin-sdk/app";
 import type { PluginFileOpenerProps } from "@bb/plugin-sdk/app";
 import type { rpcContract } from "../../server";
 import type { Annotation, AnnotateSource, FileState } from "../types";
+import { normalizeLineEndings } from "../textNormalize.js";
+import { isPendingAnnotation, pendingAnnotationBadge, reviewAnnotationsButton } from "../review.js";
 import { renderMarkdown } from "./markdown.js";
 import { applyHighlights, flashHighlight } from "./highlight.js";
 import { useTextSelection } from "./useTextSelection.js";
@@ -135,12 +137,6 @@ function formatTime(iso: string): string {
   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
-function pendingNeedsReply(a: Annotation): boolean {
-  if (a.status !== "open" || a.working) return false;
-  const last = a.comments[a.comments.length - 1];
-  return last?.author === "user";
 }
 
 /**
@@ -298,7 +294,7 @@ function CommentCard(props: {
   } = props;
 
   const isResolved = a.status === "resolved";
-  const pending = pendingNeedsReply(a);
+  const pending = isPendingAnnotation(a);
   const expanded = active || !!forceOpen;
 
   // Resolved threads collapse to a one-line summary unless open.
@@ -457,6 +453,23 @@ function CommentCard(props: {
 // Main fileOpener component
 // ---------------------------------------------------------------------------
 
+async function copyMarkdown(content: string) {
+  try {
+    await navigator.clipboard.writeText(content);
+    toast.success("Markdown copied");
+  } catch {
+    toast.error("Could not copy Markdown to the clipboard");
+  }
+}
+
+function downloadMarkdown(path: string, content: string) {
+  const link = document.createElement("a");
+  link.download = path.split(/[\\/]/).pop() || "document.md";
+  link.href = URL.createObjectURL(new Blob([content], { type: "text/markdown;charset=utf-8" }));
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   const rpc = useRpc<typeof rpcContract>();
   const ctx = useBbContext();
@@ -471,6 +484,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   const [cardHoverKey, setCardHoverKey] = useState<string | null>(null);
   // Header search: filters the margin cards and scrolls the doc to the
   // topmost match while typing.
+  const [raw, setRaw] = useState(false);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -628,10 +642,10 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     };
   }, [load]);
 
-  const html = useMemo(
-    () => (state?.rawMarkdown ? renderMarkdown(state.rawMarkdown) : ""),
-    [state?.rawMarkdown],
-  );
+  const content = state?.rawMarkdown;
+  // Annotation offsets use LF. File actions keep the original line endings.
+  const markdown = useMemo(() => normalizeLineEndings(content ?? ""), [content]);
+  const html = useMemo(() => renderMarkdown(markdown), [markdown]);
   // Memoized so re-renders (activeId, busy, …) hand React the *same* object.
   // React 19 diffs dangerouslySetInnerHTML by identity, and re-setting
   // innerHTML destroys the highlight <mark>s injected by applyHighlights —
@@ -640,7 +654,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
   // re-run.
   const htmlProp = useMemo(() => ({ __html: html }), [html]);
 
-  const { selection, clearSelection } = useTextSelection(scrollRef, state?.rawMarkdown ?? "");
+  const { selection, clearSelection } = useTextSelection(scrollRef, markdown);
 
   // The margin's item list: annotations filtered by the search query, in
   // document order, one card each. The render key survives the optimistic →
@@ -680,7 +694,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     return applyHighlights(
       el,
       state.annotations ?? [],
-      state.rawMarkdown,
+      markdown,
       selection
         ? {
             startOffset: selection.offset.startOffset,
@@ -1051,10 +1065,25 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
     }
   }, [rpc, path, sourceMemo, load, state?.annotations, activeId]);
 
-  const pendingCount = useMemo(
-    () => state?.annotations?.filter(pendingNeedsReply).length ?? 0,
+  const reviewButton = useMemo(
+    () => reviewAnnotationsButton(state?.annotations),
     [state?.annotations],
   );
+
+  const pendingBadge = useMemo(
+    () => pendingAnnotationBadge(state?.annotations),
+    [state?.annotations],
+  );
+
+  const requestReview = useCallback(async () => {
+    if (reviewAnnotationsButton(state?.annotations).disabled) return;
+    try {
+      const res = await rpc.call("reviewAnnotations", { path, source: sourceMemo });
+      if (!res.ok) toast.error(res.error ?? "Could not start the review.");
+    } catch {
+      toast.error("Could not start the review.");
+    }
+  }, [rpc, path, sourceMemo, state?.annotations]);
 
   const resolvedCount = useMemo(
     () => state?.annotations?.filter((a) => a.status === "resolved").length ?? 0,
@@ -1078,13 +1107,41 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
           <span className="annotate-filename" title={state?.absolutePath}>
             {state?.displayPath ?? path}
           </span>
+          {content !== undefined && !error && (
+            <div className="annotate-actions">
+              <button type="button" title="Download file" aria-label="Download file"
+                onClick={() => downloadMarkdown(path, content)}>
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M8 2v8m-3-3 3 3 3-3M3 11v2h10v-2" />
+                </svg>
+              </button>
+              <button type="button" title="Copy Markdown" aria-label="Copy Markdown"
+                onClick={() => void copyMarkdown(content)}>
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor">
+                  <rect x="5" y="5" width="9" height="9" rx="2" />
+                  <path d="M10 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1" />
+                </svg>
+              </button>
+            </div>
+          )}
           {error ? (
             <span className="annotate-error">{error}</span>
-          ) : pendingCount > 0 ? (
-            <span className="annotate-pending">{pendingCount} pending</span>
+          ) : pendingBadge ? (
+            <span className="annotate-pending">{pendingBadge.label}</span>
           ) : null}
         </div>
+        {!raw && (
+          <button
+            type="button"
+            className="btn btn-sm review-annotations-btn"
+            disabled={reviewButton.disabled}
+            onClick={() => void requestReview()}
+          >
+            {reviewButton.label}
+          </button>
+        )}
         <input
+          hidden={raw}
           type="search"
           className="annotate-search"
           placeholder="Search comments…"
@@ -1094,7 +1151,7 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
             if (e.key === "Escape") setQuery("");
           }}
         />
-        {resolvedCount > 0 && (
+        {!raw && resolvedCount > 0 && (
           <button
             type="button"
             className="btn btn-sm delete-resolved-btn"
@@ -1104,13 +1161,20 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
             Delete {resolvedCount} Resolved
           </button>
         )}
+        {content !== undefined && (
+          <div className="annotate-mode" role="group" aria-label="View mode">
+            <button type="button" aria-pressed={!raw} onClick={() => setRaw(false)}>Preview</button>
+            <button type="button" aria-pressed={raw} onClick={() => setRaw(true)}>Raw</button>
+          </div>
+        )}
       </div>
 
-      <div className="annotate-body">
+      {raw && <pre className="annotate-raw">{content}</pre>}
+      <div className="annotate-body" hidden={raw}>
         <div className="annotate-scroll" ref={scrollRef}>
           <div className="annotate-layout">
             <div className="annotate-doc-wrap" ref={docRef}>
-              {state?.rawMarkdown ? (
+              {content !== undefined ? (
                 <div className="md-doc" dangerouslySetInnerHTML={htmlProp} />
               ) : error ? (
                 <div className="annotate-error-block">
@@ -1136,13 +1200,13 @@ export function AnnotatedMarkdown({ path, source }: PluginFileOpenerProps) {
 
             {/* Free-floating comment cards, each level with its highlight. */}
             <div className="annotate-margin" ref={marginRef}>
-              {state?.rawMarkdown && (state.annotations?.length ?? 0) === 0 && !error && (
+              {state?.rawMarkdown !== undefined && (state.annotations?.length ?? 0) === 0 && !error && (
                 <div className="annotation-empty">
                   Select text in the document to comment on it. The comment is
                   queued to the linked thread and the agent answers it in place.
                 </div>
               )}
-              {state?.rawMarkdown &&
+              {state?.rawMarkdown !== undefined &&
                 (state.annotations?.length ?? 0) > 0 &&
                 items.length === 0 && (
                   <div className="annotation-empty">No comments match “{query.trim()}”.</div>

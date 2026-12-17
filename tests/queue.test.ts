@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
-import { AnnotationStore, MIGRATIONS, normalizeLineEndings } from "../src/store.js";
+import { AnnotationStore, MIGRATIONS } from "../src/store.js";
+import { normalizeLineEndings } from "../src/textNormalize.js";
 import { Queue } from "../src/queue.js";
 import { isQuestion } from "../src/format.js";
 

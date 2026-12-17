@@ -53,6 +53,34 @@ function check(ok, label, detail = "") {
   if (!ok) failed = true;
   console.log(`${ok ? "PASS" : "FAIL"} ${label}${detail ? ` (${detail})` : ""}`);
 }
+
+const review = page.getByRole("button", { name: "Review annotations (5)", exact: true });
+check(await review.isVisible(), "Review counts open annotations only");
+await review.click({ timeout: 3000 });
+const reviews = await page.evaluate(() => window.__mock.callLog.filter((call) => call.method === "reviewAnnotations"));
+check(reviews.length === 1 && reviews[0].args.path === "annotate-demo.md" &&
+  reviews[0].args.source.threadId === "thr_demo", "one review for this document and panel thread");
+await page.setViewportSize({ width: 390, height: 900 });
+check(await page.locator(".annotate-header").evaluate(el => el.scrollWidth <= el.clientWidth), "toolbar fits narrow panel");
+await page.setViewportSize({ width: 1200, height: 900 });
+
+const original = (await readFile(new URL("./demo.md", import.meta.url), "utf8")).replace(/\r?\n/g, "\r\n");
+await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+await page.getByRole("button", { name: "Copy Markdown" }).click();
+const copied = await page.evaluate(() => navigator.clipboard.readText());
+check(copied.replace(/\r\n/g, "\n") === original.replace(/\r\n/g, "\n"), "copy Markdown without comments");
+await page.getByRole("button", { name: "Raw", exact: true }).click();
+check(await review.isHidden(), "Raw hides review action");
+check(await marks.first().isHidden(), "Raw hides annotations");
+check(await page.locator(".annotate-raw").textContent() === original, "Raw shows original Markdown");
+const pendingDownload = page.waitForEvent("download");
+await page.getByRole("button", { name: "Download file" }).click();
+const download = await pendingDownload;
+check(download.suggestedFilename() === "annotate-demo.md", "download keeps file name");
+check((await readFile(await download.path(), "utf8")) === original, "download preserves CRLF");
+await page.getByRole("button", { name: "Preview", exact: true }).click();
+check(await marks.first().isVisible() && (await markCount()) === initial, "Preview restores highlights");
+
 async function reportMarks(label) {
   await page.waitForTimeout(400);
   const n = await markCount();
@@ -244,6 +272,12 @@ async function checkAligned(label, id) {
   check(comments === 4 && gaps === 0 && form === 1 && clamped === 0, "active long thread fully expanded", `comments=${comments} gaps=${gaps} form=${form} clamped=${clamped}`);
   await checkAligned("expanded card level with its highlight", ids.longThread);
   await checkNoOverlap("layout with expanded card");
+  const reply = card.locator(".comment-textarea");
+  await reply.fill("Unsent reply");
+  await page.getByRole("button", { name: "Raw", exact: true }).click();
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  check(await reply.inputValue() === "Unsent reply", "Preview preserves reply draft");
+  await reply.fill("");
 }
 
 // 6. Resolved card: collapsed + dimmed at rest, expands on activation, its
