@@ -14,7 +14,14 @@
 import { defineRpcContract, type BbPluginApi, type PluginRpcHandlers } from "@bb/plugin-sdk";
 import { z } from "zod";
 import { AnnotationStore, MIGRATIONS } from "./src/store.js";
+import { normalizeLineEndings } from "./src/textNormalize.js";
 import { Queue, type QueueOutput } from "./src/queue.js";
+import {
+  createDocumentReviewRequests,
+  DOCUMENT_REVIEW_NEEDS_THREAD,
+  DOCUMENT_REVIEW_SEND_FAILED,
+  type DocumentReviewThreadView,
+} from "./src/review.js";
 import { resolveFileKey, resolveSource, readResolved, type ResolvedFile } from "./src/resolve.js";
 import type { Annotation, AnnotateSource, CommentKind, FileLink } from "./src/types.js";
 
@@ -119,6 +126,14 @@ export const rpcContract = defineRpcContract({
     input: fileInput.extend({ annotationId: z.string().min(1) }),
     output: z.object({ ok: z.boolean(), error: z.string().optional() }),
   },
+  reviewAnnotations: {
+    input: fileInput,
+    output: z.object({
+      ok: z.boolean(),
+      sent: z.boolean().optional(),
+      error: z.string().optional(),
+    }),
+  },
 });
 
 type RpcHandlers = PluginRpcHandlers<typeof rpcContract>;
@@ -139,6 +154,7 @@ export default async function plugin(bb: BbPluginApi) {
   bb.storage.migrate(db, MIGRATIONS);
 
   const store = new AnnotationStore(db);
+  const documentReviews = createDocumentReviewRequests();
   const broadcast = (fileKey: string) => {
     bb.realtime.publish("annotations", { fileKey, at: Date.now() });
   };
@@ -146,7 +162,7 @@ export default async function plugin(bb: BbPluginApi) {
   const ensureFresh = async (fileKey: string): Promise<{ content: string; displayPath: string } | null> => {
     try {
       const resolved = await resolveFileKey(bb.sdk, fileKey);
-      const content = await readResolved(bb.sdk, resolved);
+      const content = normalizeLineEndings(await readResolved(bb.sdk, resolved));
       const changed = store.reanchor(fileKey, content);
       if (changed) broadcast(fileKey);
       return { content, displayPath: resolved.displayPath };
@@ -181,7 +197,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   /** Re-anchor + return the file's full state for the UI. */
   async function loadState(resolved: ResolvedFile, content: string) {
-    const changed = store.reanchor(resolved.fileKey, content);
+    const changed = store.reanchor(resolved.fileKey, normalizeLineEndings(content));
     if (changed) broadcast(resolved.fileKey);
     return {
       fileKey: resolved.fileKey,
@@ -268,7 +284,7 @@ export default async function plugin(bb: BbPluginApi) {
       const { path, source, ...req } = input;
       try {
         const resolved = await resolveFile(path, source);
-        const content = await readResolved(bb.sdk, resolved);
+        const content = normalizeLineEndings(await readResolved(bb.sdk, resolved));
         // Trust the client's mapped offsets, but guard against drift between
         // render and submit: if the stored slice no longer matches, re-derive.
         let startOffset = req.startOffset;
@@ -348,6 +364,71 @@ export default async function plugin(bb: BbPluginApi) {
         return { ok: true };
       } catch (err) {
         return { ok: false, error: errMsg(err) };
+      }
+    },
+
+    async reviewAnnotations({ path, source }) {
+      try {
+        if (!source.threadId) return { ok: false, sent: false, error: DOCUMENT_REVIEW_NEEDS_THREAD };
+        const panelThreadId = source.threadId;
+        const resolved = await resolveFile(path, source);
+        const thread: DocumentReviewThreadView = {
+          async status() {
+            const current = await bb.sdk.threads.get({ threadId: panelThreadId });
+            return current.status;
+          },
+          async queuedTexts() {
+            const queued = await bb.sdk.threads.queuedMessages.list({ threadId: panelThreadId });
+            const texts: string[] = [];
+            for (const message of queued) {
+              for (const part of message.content) {
+                if (part.type === "text") texts.push(part.text);
+              }
+            }
+            return texts;
+          },
+          async timeline(args) {
+            const page = await bb.sdk.threads.timeline({
+              threadId: panelThreadId,
+              ...(args.beforeAnchorSeq
+                ? { beforeAnchorSeq: args.beforeAnchorSeq, beforeAnchorId: args.beforeAnchorId }
+                : {}),
+            });
+            return {
+              rows: page.rows,
+              timelinePage: {
+                hasOlderRows: page.timelinePage.hasOlderRows,
+                olderCursor: page.timelinePage.olderCursor,
+              },
+            };
+          },
+        };
+        const result = await documentReviews.requestDocumentReview(
+          store,
+          {
+            panelThreadId,
+            fileKey: resolved.fileKey,
+            displayPath: resolved.displayPath,
+          },
+          async (message) => {
+            try {
+              await bb.sdk.threads.send({
+                threadId: message.threadId,
+                mode: message.mode,
+                input: [{ type: "text", text: message.text, mentions: [] }],
+              });
+            } catch (err) {
+              bb.log.warn(`document review send failed: ${errMsg(err)}`);
+              throw err;
+            }
+          },
+          thread,
+        );
+        if (result.toast) return { ok: false, sent: false, error: result.toast };
+        return { ok: true, sent: result.sent };
+      } catch (err) {
+        bb.log.warn(`review annotations failed: ${errMsg(err)}`);
+        return { ok: false, sent: false, error: DOCUMENT_REVIEW_SEND_FAILED };
       }
     },
 

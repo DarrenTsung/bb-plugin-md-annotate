@@ -81,3 +81,9 @@ export function looseNormalizeWithMap(s: string): { text: string; map: number[] 
 export function looseNormalizeNeedle(s: string): string {
   return looseNormalizeWithMap(s).text;
 }
+
+/** Normalize CRLF / lone-CR line endings to LF (offsets must agree with the
+ *  markdown-it source maps, which are LF-based). */
+export function normalizeLineEndings(s: string): string {
+  return s.replace(/\r\n?/g, "\n");
+}

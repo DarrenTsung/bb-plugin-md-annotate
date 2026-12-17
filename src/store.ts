@@ -68,12 +68,6 @@ export const MIGRATIONS = [
   `CREATE INDEX IF NOT EXISTS idx_annotations_thread ON annotations(thread_id)`,
 ];
 
-/** Normalize CRLF / lone-CR line endings to LF (offsets must agree with the
- *  markdown-it source maps, which are LF-based). */
-export function normalizeLineEndings(s: string): string {
-  return s.replace(/\r\n?/g, "\n");
-}
-
 interface AnnotationRow {
   id: string;
   file_key: string;

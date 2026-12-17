@@ -5,7 +5,6 @@
  */
 import path from "node:path";
 import type { AnnotateSource } from "./types.js";
-import { normalizeLineEndings } from "./store.js";
 
 export interface ResolvedFile {
   hostId: string;
@@ -95,10 +94,10 @@ export async function resolveSource(
   };
 }
 
-/** Read a resolved file's current content, normalized to LF. */
+/** Read a resolved file's current content, including original line endings. */
 export async function readResolved(sdk: SdkLike, r: ResolvedFile): Promise<string> {
   const res = await sdk.files.read({ hostId: r.hostId, path: r.absPath, rootPath: r.rootPath });
-  return normalizeLineEndings(res.content);
+  return res.content;
 }
 
 /** Re-derive a resolved file from a stored fileKey (for queue operations). */

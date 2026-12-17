@@ -31,8 +31,8 @@
 .annotate-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   flex: none;
@@ -48,7 +48,8 @@
 
 .annotate-file {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  flex: 1 1 180px;
   gap: 8px;
   min-width: 0;
 }
@@ -61,9 +62,71 @@
   text-overflow: ellipsis;
 }
 
+.annotate-actions,
+.annotate-mode {
+  display: flex;
+  flex: none;
+  color: var(--ma-text-muted);
+}
+
+.annotate-mode {
+  margin-left: auto;
+  border: 1px solid var(--ma-border);
+  border-radius: 6px;
+  padding: 2px;
+}
+
+.annotate-actions button,
+.annotate-mode button {
+  display: grid;
+  place-items: center;
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  padding: 0 8px;
+  cursor: pointer;
+}
+
+.annotate-actions button {
+  padding: 5px;
+}
+
+.annotate-actions button:hover,
+.annotate-mode button:hover,
+.annotate-mode button[aria-pressed="true"] {
+  background: var(--ma-bg-secondary);
+  color: var(--ma-text);
+}
+
+.annotate-mode button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--ma-border);
+}
+
+.annotate-raw {
+  flex: 1;
+  overflow: auto;
+  margin: 0;
+  padding: 16px;
+  white-space: pre;
+  font: 13px/1.6 ui-monospace, monospace;
+  user-select: text;
+}
+
+.annotate-body[hidden] {
+  display: none;
+}
+
 .annotate-pending {
   font-size: 12px;
   color: var(--muted-foreground);
+  flex: none;
+}
+
+.review-annotations-btn {
   flex: none;
 }
 

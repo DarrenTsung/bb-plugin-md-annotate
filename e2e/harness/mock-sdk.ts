@@ -161,7 +161,7 @@ const state = () => ({
   fileKey: "mock:/demo.md",
   displayPath: "annotate-demo.md",
   absolutePath: "/demo.md",
-  rawMarkdown: rawDoc,
+  rawMarkdown: rawDoc.replace(/\r?\n/g, "\r\n"),
   annotations: JSON.parse(JSON.stringify(annotations)),
   links: [{ threadId: "thr_demo", title: "Demo thread" }],
 });
@@ -176,6 +176,8 @@ const rpc = {
     const delay = (window as any).__mock?.delayMs ?? 0;
     if (delay > 0) await new Promise((r) => setTimeout(r, delay));
     switch (method) {
+      case "reviewAnnotations":
+        return { ok: true, sent: true };
       case "loadFile":
         return state();
       case "createAnnotation": {
